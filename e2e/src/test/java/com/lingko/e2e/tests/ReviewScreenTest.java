@@ -152,10 +152,10 @@ class ReviewScreenTest extends BaseTest {
     }
 
     /**
-     * TC는 '저는' 85·'음악을' 70은 숫자로, '들어요'만 '—'로 보이길 기대하지만, 제품은 단어 점수가 하나라도 신뢰할 수 없으면
-     * 그 기록의 단어 점수를 하나도 저장하지 않는다(EvaluationPersistenceService.hasReliableWordScores, 실제 평가도 all-or-none).
-     * 그래서 기록 화면에서는 "일부만 '—'" 상태가 생길 수 없고, 이 TC는 "신뢰할 수 없는 점수는 0이 아니라 '—'(score unavailable)"
-     * 부분만 검증한다. 기대결과 3(처음 선택 단어)은 점수 있는 단어가 없어 검증하지 않는다.
+     * 제품은 단어 점수가 하나라도 신뢰할 수 없으면 그 기록의 단어 점수를 하나도 저장하지 않는다
+     * (EvaluationPersistenceService.hasReliableWordScores, 실제 평가도 all-or-none). TC-061 v2는 이 동작에 맞춰,
+     * 평가 때 '들어요'만 신뢰할 수 없었던 기록이 모든 어절을 0이 아니라 '—'(score unavailable)로 보이고, 점수 있는 단어가
+     * 없으므로 첫 어절이 처음 선택되는지 확인한다. 어절은 실제 평가처럼 표준 발음 어절이다.
      */
     @Nested
     @DisplayName("TC-061 신뢰할 수 없는 단어별 평가 점수는 0점이 아닌 '—'로 표시된다")
@@ -167,22 +167,24 @@ class ReviewScreenTest extends BaseTest {
         void given() {
             TestSupportApi.ensureE2eUser();
             TestSupportApi.clearEvaluations();
+            // TC Test Data: 평가 때 '저는' 85, '음악을' 70, '들어요'는 신뢰할 수 없는 점수
             TestSupportApi.seedEvaluations(List.of(
                     new SeedEvaluation(null, SENTENCE, null, 75, 75, 75, 75, java.util.Arrays.asList(85, 70, null))));
         }
 
         @Test
-        @DisplayName("점수를 신뢰할 수 없는 기록의 단어는 0이 아니라 'score unavailable'로 보인다")
+        @DisplayName("모든 어절이 0이 아니라 'score unavailable'로 보이고 첫 어절 '저는'이 처음 선택된다")
         void showsUnavailableInsteadOfZero() {
             new HomePage(driver()).waitUntilLoaded();
-            Map<String, String> words = BottomTabs.openReview(driver()).waitUntilHistoryLoaded()
-                    .openHistory(SENTENCE)
-                    .wordScores();
+            HistoryDetailPage detail = BottomTabs.openReview(driver()).waitUntilHistoryLoaded().openHistory(SENTENCE);
+            Map<String, String> words = detail.wordScores();
+            String selected = detail.selectedWord();
 
             assertAll(
                     () -> assertEquals(List.of("저는", "으마글", "드러요"), List.copyOf(words.keySet()), "단어는 표준 발음 어절 순서다"),
                     () -> assertTrue(words.values().stream().allMatch("unavailable"::equals),
-                            "신뢰할 수 없는 점수는 0이 아니라 'score unavailable'이어야 한다: " + words));
+                            "신뢰할 수 없는 점수는 0이 아니라 'score unavailable'이어야 한다: " + words),
+                    () -> assertEquals("저는", selected, "점수 있는 단어가 없으면 첫 어절이 처음 선택된다"));
         }
     }
 

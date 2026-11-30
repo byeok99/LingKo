@@ -95,6 +95,20 @@ public class HistoryDetailPage {
         return words;
     }
 
+    /**
+     * 지금 선택된 단어. 앱은 단어 버튼에 선택 상태(Semantics selected)를 실어, iOS 접근성 트리에서 {@code selected=true}로 보인다.
+     * 선택된 단어가 없으면 빈 문자열이다.
+     */
+    public String selectedWord() {
+        for (WebElement button : driver.findElements(Ui.textContaining(driver, ". Show syllables."))) {
+            Matcher word = WORD_BUTTON.matcher(Ui.labelOf(driver, button));
+            if (word.find() && button.isSelected()) {
+                return word.group(1);
+            }
+        }
+        return "";
+    }
+
     /** 'Practice again'으로 같은 문장의 연습 화면을 연다. 앱은 저장된 snapshot이 아니라 현재 규칙으로 다시 준비한다. */
     public PracticePage practiceAgain() {
         Ui.scrollIntoView(driver, Ui.text(PRACTICE_AGAIN), Ui.Scroll.TOWARD_BOTTOM).click();
