@@ -204,6 +204,22 @@ E2E 테스트는 소셜 로그인 화면 대신 `e2e` 프로필 전용 `POST /te
 3. Appium 서버를 실행합니다: `appium`
 4. 테스트를 실행합니다: `cd e2e && ./gradlew test`
 
+#### 실행 결과를 Notion QA에 기록하기
+
+`scripts/e2e-run.sh`는 위 2~4단계(시뮬레이터 부팅, Appium 실행, 테스트)를 한 번에 돌리고, 결과를 Notion QA의 Test Cycle(실행 회차 1행)과 Test Run(TC마다 1행)에 기록합니다. 테스트가 하나라도 실패하면 0이 아닌 코드로 끝나므로 배포 전 관문으로 씁니다.
+
+```bash
+export NOTION_TOKEN=<Notion integration 토큰>   # 저장소와 .env에 넣지 않는다
+NOTION_DRY_RUN=1 scripts/e2e-run.sh             # Notion에 쓰지 않고 기록될 요약만 확인
+scripts/e2e-run.sh "배포 전"                     # 실행 이유: 코드 변경(기본) | 배포 전 | 반복 측정 | 전체 회귀
+```
+
+- Backend(`local,e2e`)는 이미 떠 있다고 보고 `/actuator/health`로 확인만 합니다. 스크립트가 띄우게 하려면 `START_BACKEND=1`을 붙입니다.
+- 앱은 시뮬레이터에 설치된 E2E 빌드를 그대로 씁니다. 앱 코드를 바꿨으면 `BUILD_APP=1`로 다시 빌드해 설치합니다. 빌드에 필요한 다른 `--dart-define` 값은 `EXTRA_DART_DEFINES`로 넘깁니다.
+- Gradle XML에는 `@Nested` 클래스의 `@DisplayName`(TC ID)이 남지 않으므로, `TcResultListener`가 테스트마다 TC ID와 결과를 `e2e/build/tc-results.jsonl`에 남기고 `scripts/e2e_to_notion.py`가 이 파일을 읽습니다. TC ID가 없는 테스트는 Test Run을 만들지 않고 회차 메모에만 적습니다.
+- Notion integration은 Test Case, Test Run, Test Cycle DB에 공유해야 합니다. Test Case는 `Automation`이 `Automated`인 행만 TC ID로 찾습니다.
+- 실패한 TC는 Test Run의 `실패 원인`(앱 결함, 환경, 테스트 스크립트)을 직접 고르고, 앱 결함일 때만 Defect를 만듭니다.
+
 요소는 화면 문구(iOS accessibility label, Android content-desc)로 찾습니다. 문구와 찾는 방법은 `e2e/.../pages/` 의 Page 클래스에만 두므로, 앱 문구가 바뀌면 해당 Page 클래스의 상수를 함께 고칩니다.
 
 녹음 TC는 권한 팝업을 누르지 않고 `xcrun simctl privacy`로 시뮬레이터의 LingKo 마이크 권한을 직접 허용·거부합니다. 그래서 macOS·Xcode가 필요하고, 실행 후 시뮬레이터 권한은 허용 상태로 남습니다. 권한을 바꾸면 iOS가 실행 중인 앱을 종료하므로 테스트는 앱을 다시 실행합니다. 시뮬레이터를 여러 대 켜 둔 경우 `-Dios.udid=<UDID>`로 대상을 지정합니다.
