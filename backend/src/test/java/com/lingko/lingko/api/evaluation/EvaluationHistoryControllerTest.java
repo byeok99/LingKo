@@ -11,6 +11,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import com.lingko.lingko.api.auth.SecurityConfig;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -25,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 활성 세션 인증을 통한 평가 기록 소유권을 검증한다.
  */
+@Import(SecurityConfig.class)
 @WebMvcTest(EvaluationHistoryController.class)
 class EvaluationHistoryControllerTest {
 

@@ -11,6 +11,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import com.lingko.lingko.api.auth.SecurityConfig;
+import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -29,8 +32,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * 보장하려는 동작을 테스트 경계에 명시해 구현 변경이 계약을 깨뜨리면 자동 검증에서 드러나게 한다.
  */
+@Import(SecurityConfig.class)
 @WebMvcTest(EvaluationController.class)
 class GlobalExceptionHandlerTest {
+
+    /** 운영과 같은 보안 filter chain을 띄우는 데 필요하다. 공개 endpoint 검증이라 stub하지 않는다. */
+    @MockitoBean
+    private ActiveSessionAuthenticator activeSessionAuthenticator;
 
     @Autowired
     private MockMvc mockMvc;
@@ -186,9 +194,12 @@ class GlobalExceptionHandlerTest {
         appender.start();
         logger.addAppender(appender);
 
+        // 인증 없는 미등록 경로는 security가 401로 끝낸다(SecurityFilterChainIntegrationTest). 404 처리는 인증 후 경로다.
+        when(activeSessionAuthenticator.authenticateBearer("Bearer access.jwt")).thenReturn(7L);
+
         try {
             // When & Then
-            mockMvc.perform(get("/wp-login.php"))
+            mockMvc.perform(get("/wp-login.php").header("Authorization", "Bearer access.jwt"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.code").value("NOT_FOUND"));
 
@@ -204,8 +215,11 @@ class GlobalExceptionHandlerTest {
     @Test
     @DisplayName("지원하지 않는 HTTP method는 405와 Allow Header를 반환한다")
     void unsupportedMethodReturnsMethodNotAllowed() throws Exception {
+        // Given: 공개 규칙은 POST만 열어 두므로 인증 없는 GET은 405 전에 401이 된다
+        when(activeSessionAuthenticator.authenticateBearer("Bearer access.jwt")).thenReturn(7L);
+
         // When & Then
-        mockMvc.perform(get("/api/pronunciation/convert"))
+        mockMvc.perform(get("/api/pronunciation/convert").header("Authorization", "Bearer access.jwt"))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(header().string("Allow", org.hamcrest.Matchers.containsString("POST")))
                 .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));

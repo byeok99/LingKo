@@ -15,8 +15,8 @@ import org.springframework.context.annotation.Configuration;
  * <p>{@code springdoc.api-docs.enabled=true}(로컬 {@code SPRINGDOC_ENABLED=true})일 때만 등록한다.
  * 운영에서는 문서 자체가 꺼져 있으므로 이 설정도 만들지 않는다.
  *
- * <p>Controller는 Spring Security 없이 {@code @RequestHeader("Authorization")}로 Bearer 토큰을 직접 받는다.
- * OpenAPI 규격은 이름이 {@code Authorization}인 header parameter를 무시하므로, Swagger UI에서 토큰을 보내려면
+ * <p>Bearer 토큰은 Spring Security filter가 검증하고, 일부 Controller는 아직 {@code @RequestHeader("Authorization")}로도
+ * 받는다. OpenAPI 규격은 이름이 {@code Authorization}인 header parameter를 무시하므로, Swagger UI에서 토큰을 보내려면
  * bearer security scheme을 전역으로 선언해야 한다. 전역 선언이라 인증이 필요 없는 endpoint에도 자물쇠가
  * 표시되지만, 실제 인증 여부는 서버가 판단하며 문서 표시는 동작에 영향을 주지 않는다.
  */

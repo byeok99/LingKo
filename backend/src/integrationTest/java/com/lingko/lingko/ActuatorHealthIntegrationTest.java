@@ -36,11 +36,11 @@ class ActuatorHealthIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().json("{\"status\":\"UP\"}"));
 
-        // When & Then: 그 외 Actuator 경로는 모두 닫혀 있다
+        // When & Then: 그 외 Actuator 경로는 모두 닫혀 있다. 공개 목록에 없어 노출 설정 이전에 security가 401로 막는다.
         mockMvc.perform(get("/actuator"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/actuator/metrics"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnauthorized());
         // Prometheus registry가 classpath에 있어도 기본 설정에서는 scrape 경로가 열리지 않아야 한다.
         mockMvc.perform(get("/actuator/prometheus"))
                 .andExpect(status().isNotFound());

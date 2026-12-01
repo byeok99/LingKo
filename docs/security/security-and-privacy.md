@@ -6,6 +6,8 @@
 
 소셜 제공자의 token을 서버에서 검증한 뒤 자체 Access/Refresh Token을 발급합니다. 세션은 기기별 `sid`로 구분하며 Refresh Token 원문 대신 SHA-256 해시를 저장합니다. 보호 요청은 JWT 검증과 세션 활성 여부를 함께 확인합니다.
 
+인증은 Spring Security filter chain에서 기본 거부로 적용합니다. 명시한 공개 endpoint 외의 경로는 토큰이 없으면 controller에 닿기 전에 `401`이 되므로, 새 endpoint가 인증 호출을 빠뜨려도 열리지 않습니다. API는 cookie 세션을 쓰지 않는 stateless Bearer 방식이라 CSRF·form login·HTTP Basic은 끄고, Spring Security 기본 보안 header(`X-Content-Type-Options`, `X-Frame-Options`, HTTPS 요청의 HSTS, controller가 따로 정하지 않은 응답의 `Cache-Control: no-cache, no-store`)를 응답에 붙입니다. 공개 목록은 [인증 흐름](../architecture/authentication-flow.md#인증-api-사용)을 따릅니다.
+
 갱신은 세션 행을 잠그고 토큰을 회전합니다. 이전 Refresh Token 재사용을 감지하면 세션을 폐기합니다. 앱은 동시 갱신 요청을 하나로 합치며 로그아웃 후 지연된 응답이 세션을 되살리지 않도록 세션 변경을 구분합니다.
 
 ## 동의와 사용자 소유권
