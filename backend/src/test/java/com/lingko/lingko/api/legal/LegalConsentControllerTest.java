@@ -3,7 +3,6 @@ package com.lingko.lingko.api.legal;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lingko.lingko.api.legal.dto.LegalConsentPolicyResponse;
 import com.lingko.lingko.api.legal.dto.LegalConsentStatusResponse;
-import com.lingko.lingko.core.domain.auth.exception.AuthException;
 import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.legal.service.LegalConsentService;
 import org.junit.jupiter.api.DisplayName;
@@ -83,9 +82,7 @@ class LegalConsentControllerTest {
     @Test
     @DisplayName("인증되지 않은 사용자는 동의 상태를 조회할 수 없다")
     void getStatusRequiresAuthentication() throws Exception {
-        // Given
-        when(activeSessionAuthenticator.authenticateBearer(null))
-                .thenThrow(new AuthException("Missing bearer token"));
+        // Given: Authorization header 없음. filter가 익명으로 두고 entry point가 401로 응답한다
 
         // When & Then
         mockMvc.perform(get("/api/legal/consent"))
