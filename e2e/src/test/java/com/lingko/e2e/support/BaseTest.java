@@ -29,6 +29,9 @@ public abstract class BaseTest {
     // CI는 매번 새 시뮬레이터에 WebDriverAgent를 빌드하므로 몇 분이 걸려 -Dappium.wdaLaunchTimeoutMs로 늘린다
     private static final Duration WDA_LAUNCH_TIMEOUT =
             Duration.ofMillis(Long.getLong("appium.wdaLaunchTimeoutMs", 60_000));
+    // CI처럼 Simulator 창이 없는 환경에서 true로 준다. false면 Appium이 창을 띄우려고 이미 부팅된 시뮬레이터를
+    // 재시작하는데, CI runner에서는 재부팅이 120초 안에 끝나지 않아 세션 생성이 실패했다
+    private static final boolean HEADLESS = Boolean.getBoolean("appium.headless");
     // Simulator가 같은 앱의 권한을 바꿀 때도 쓴다
     static final String BUNDLE_ID = "com.byeok.lingko";
 
@@ -70,7 +73,8 @@ public abstract class BaseTest {
                 // noReset이면 기본값이 false라 앞 테스트가 끝낸 화면을 그대로 이어받는다. 테스트가 서버 상태를 바꾼 뒤
                 // 화면이 그 값을 다시 읽고 항상 홈에서 시작하도록 세션마다 앱을 새로 실행한다(앱 데이터는 noReset으로 유지)
                 .setForceAppLaunch(true)
-                .setWdaLaunchTimeout(WDA_LAUNCH_TIMEOUT);
+                .setWdaLaunchTimeout(WDA_LAUNCH_TIMEOUT)
+                .setIsHeadless(HEADLESS);
         try {
             return new IOSDriver(new URL(APPIUM_URL), options);
         } catch (MalformedURLException e) {

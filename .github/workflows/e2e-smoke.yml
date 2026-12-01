@@ -102,10 +102,11 @@ jobs:
 
       - name: iOS 시뮬레이터 준비
         run: |
-          # runner 이미지에 있는 가장 최신 iOS runtime으로 iPhone 15 시뮬레이터를 만든다
+          # 선택된 Xcode의 iOS SDK와 같은 메이저 버전 runtime을 고른다. 이미지에 더 새 runtime(예: 26)이 있어도
+          # Xcode 16이 그 시뮬레이터를 부팅·제어하지 못해 Appium 세션이 시간 초과로 실패했다
+          SDK_MAJOR="$(xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1)"
           RUNTIME_JSON="$(xcrun simctl list runtimes available -j)"
-          RUNTIME_ID="$(echo "$RUNTIME_JSON" | python3 -c 'import sys,json;r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS"];print(sorted(r,key=lambda x:[int(p) for p in x["version"].split(".")])[-1]["identifier"])')"
-          IOS_VERSION="$(echo "$RUNTIME_JSON" | python3 -c "import sys,json;print([x['version'] for x in json.load(sys.stdin)['runtimes'] if x['identifier']=='$RUNTIME_ID'][0])")"
+          read -r RUNTIME_ID IOS_VERSION < <(echo "$RUNTIME_JSON" | SDK_MAJOR="$SDK_MAJOR" python3 -c 'import os,sys,json;r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["version"].split(".")[0]==os.environ["SDK_MAJOR"]];x=sorted(r,key=lambda x:[int(p) for p in x["version"].split(".")])[-1];print(x["identifier"],x["version"])')
           xcrun simctl create "$SIMULATOR_NAME" "iPhone 15" "$RUNTIME_ID"
           xcrun simctl boot "$SIMULATOR_NAME"
           xcrun simctl bootstatus "$SIMULATOR_NAME" -b
@@ -136,6 +137,7 @@ jobs:
         run: |
           ./gradlew smokeTest --no-daemon \
             -Dios.device="$SIMULATOR_NAME" \
+            -Dappium.headless=true \
             -Dios.version="$IOS_VERSION" \
             -Dappium.wdaLaunchTimeoutMs=600000
 

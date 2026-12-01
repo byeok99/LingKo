@@ -22,7 +22,7 @@ dependencies {
 }
 
 // 실행 환경 값(-Dios.device=... 등)은 Gradle JVM에만 들어오므로 테스트 JVM으로 넘긴다(BaseTest·TestSupportApi가 읽는다)
-def forwardedProperties = ['ios.device', 'ios.version', 'ios.udid', 'appium.url', 'api.url', 'appium.wdaLaunchTimeoutMs']
+def forwardedProperties = ['ios.device', 'ios.version', 'ios.udid', 'appium.url', 'api.url', 'appium.wdaLaunchTimeoutMs', 'appium.headless']
 tasks.withType(Test).configureEach {
     forwardedProperties.each { name ->
         def value = System.getProperty(name)
