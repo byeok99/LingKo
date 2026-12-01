@@ -47,4 +47,12 @@ class TestSupportEndpointDisabledIntegrationTest {
         mockMvc.perform(delete("/test-support/evaluations"))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    @DisplayName("e2e 프로필이 없으면 음성 업로드 경로도 404다")
+    void uploadEndpointDoesNotExistWithoutE2eProfile() throws Exception {
+        mockMvc.perform(put("/test-support/uploads").param("key", "evaluation-audio/1/x.wav")
+                        .contentType("audio/wav").content(new byte[64]))
+                .andExpect(status().isNotFound());
+    }
 }

@@ -45,7 +45,8 @@ backend/      Spring Boot 3.4 / Java 21 / MySQL 8 / Flyway
   src/test/                          단위 테스트
   src/integrationTest/               통합 테스트 (별도 sourceSet)
 
-e2e/          Appium E2E 테스트 (독립 Gradle 프로젝트, 로컬 수동 실행: cd e2e && ./gradlew test)
+e2e/          Appium E2E 테스트 (독립 Gradle 프로젝트. 전체는 로컬 수동: cd e2e && ./gradlew test,
+              핵심 흐름 스모크는 CI 필수 체크 "E2E smoke": ./gradlew smokeTest)
 
 docs/         api / architecture(+adr) / data / development / overview /
               security / legal / engineering / operations / design
