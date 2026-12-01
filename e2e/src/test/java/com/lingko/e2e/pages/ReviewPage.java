@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
@@ -60,9 +61,13 @@ public class ReviewPage {
     public List<String> historySentencesInOrder() {
         Map<Integer, String> byTop = new TreeMap<>();
         for (WebElement text : driver.findElements(Ui.staticTexts(driver))) {
-            Matcher row = HISTORY_ROW.matcher(Ui.labelOf(driver, text));
-            if (row.find()) {
-                byTop.put(text.getRect().getY(), row.group(2));
+            try {
+                Matcher row = HISTORY_ROW.matcher(Ui.labelOf(driver, text));
+                if (row.find()) {
+                    byTop.put(text.getRect().getY(), row.group(2));
+                }
+            } catch (StaleElementReferenceException redrawn) {
+                // 배너 광고처럼 읽는 사이 다시 그려진 요소다. 기록 행은 목록을 받은 뒤 바뀌지 않으므로 건너뛴다
             }
         }
         return new ArrayList<>(byTop.values());

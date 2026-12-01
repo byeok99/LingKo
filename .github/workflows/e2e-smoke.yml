@@ -1,0 +1,153 @@
+name: E2E smoke
+
+# 핵심 흐름(홈 → 문장 선택 → 녹음 → 제출 → 평가 대기 → 결과 점수 → 기회 1회 차감 → 기록) 스모크를 모든 PR에서 돌린다.
+# 필수 체크라 경로 필터를 두지 않는다(필터로 건너뛰면 필수 체크가 대기 상태로 남아 merge가 막힌다).
+# 외부 서비스 없이 돌도록 Backend는 e2e 프로필(로컬 음성 저장소·고정 점수 평가기·영상 없음), 앱은 E2E 빌드(가짜 녹음기)를 쓴다.
+on:
+  pull_request:
+    branches:
+      - develop
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-smoke:
+    name: E2E smoke
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    env:
+      # Backend(e2e 프로필). 비밀값이 아니라 CI에서만 쓰는 고정 값이고, 외부 서비스는 e2e 가짜 구현으로 바뀌어 호출되지 않는다
+      SPRING_PROFILES_ACTIVE: local,e2e
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: lingko
+      DB_USER: lingko
+      DB_PASSWORD: lingko-ci-only
+      JWT_SECRET_KEY: ci-e2e-only-jwt-secret-key-0123456789abcdef
+      AZURE_SECRET_KEY: ci-unused
+      AZURE_REGION: koreacentral
+      REPLICATE_API_KEY: ci-unused
+      REPLICATE_VERSION: ci-unused
+      AWS_S3_BUCKET: ci-unused
+      AWS_S3_REGION: ap-northeast-2
+      # 로컬 음성 저장소는 프로세스 디스크를 쓰므로 평가 worker를 API 프로세스에서 함께 돌린다
+      EVALUATION_WORKER_ENABLED: 'true'
+      API_BASE_URL: http://127.0.0.1:8080
+      SIMULATOR_NAME: LingKo CI
+      LOG_DIR: ${{ github.workspace }}/e2e-ci-logs
+
+    steps:
+      - name: 코드 내려받기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Java 21 설치
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            backend/**/*.gradle*
+            e2e/**/*.gradle*
+
+      - name: Flutter 3.29.1 설치
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.1'
+          channel: stable
+          cache: true
+
+      - name: Node.js 설치(Appium)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: MySQL 8.0 실행
+        run: |
+          mkdir -p "$LOG_DIR"
+          brew install mysql@8.0
+          MYSQL_BIN="$(brew --prefix mysql@8.0)/bin"
+          echo "$MYSQL_BIN" >> "$GITHUB_PATH"
+          brew services start mysql@8.0
+          for _ in $(seq 1 60); do "$MYSQL_BIN/mysqladmin" ping -uroot --silent && break; sleep 2; done
+          "$MYSQL_BIN/mysql" -uroot -e "
+            CREATE DATABASE IF NOT EXISTS ${DB_NAME} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
+            CREATE USER IF NOT EXISTS '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASSWORD}';
+            GRANT ALL PRIVILEGES ON ${DB_NAME}.* TO '${DB_USER}'@'localhost';
+            GRANT ALL PRIVILEGES ON ${DB_NAME}.* TO '${DB_USER}'@'127.0.0.1';
+            FLUSH PRIVILEGES;"
+
+      - name: Backend(local,e2e) 실행
+        working-directory: backend
+        run: |
+          ./gradlew bootJar --no-daemon -q
+          JAR="$(ls build/libs/*.jar | grep -v -- '-plain' | head -1)"
+          # Flyway가 추천 문장 시드까지 적용한다
+          nohup java -jar "$JAR" > "$LOG_DIR/backend.log" 2>&1 &
+          for _ in $(seq 1 90); do curl -fs "$API_BASE_URL/actuator/health" >/dev/null && exit 0; sleep 2; done
+          echo "Backend가 뜨지 않았습니다" >&2
+          tail -100 "$LOG_DIR/backend.log" >&2
+          exit 1
+
+      - name: iOS 시뮬레이터 준비
+        run: |
+          # 선택된 Xcode의 iOS SDK와 같은 메이저 버전 runtime을 고른다. 이미지에 더 새 runtime(예: 26)이 있어도
+          # Xcode 16이 그 시뮬레이터를 부팅·제어하지 못해 Appium 세션이 시간 초과로 실패했다
+          SDK_MAJOR="$(xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1)"
+          RUNTIME_JSON="$(xcrun simctl list runtimes available -j)"
+          read -r RUNTIME_ID IOS_VERSION < <(echo "$RUNTIME_JSON" | SDK_MAJOR="$SDK_MAJOR" python3 -c 'import os,sys,json;r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["version"].split(".")[0]==os.environ["SDK_MAJOR"]];x=sorted(r,key=lambda x:[int(p) for p in x["version"].split(".")])[-1];print(x["identifier"],x["version"])')
+          xcrun simctl create "$SIMULATOR_NAME" "iPhone 15" "$RUNTIME_ID"
+          xcrun simctl boot "$SIMULATOR_NAME"
+          xcrun simctl bootstatus "$SIMULATOR_NAME" -b
+          echo "IOS_VERSION=$IOS_VERSION" >> "$GITHUB_ENV"
+          echo "iOS $IOS_VERSION 시뮬레이터 준비 완료"
+
+      - name: E2E 앱 빌드와 설치
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define="LINGKO_API_BASE_URL=$API_BASE_URL"
+          xcrun simctl install "$SIMULATOR_NAME" build/ios/iphonesimulator/Runner.app
+
+      - name: Appium 실행
+        run: |
+          # 로컬에서 검증한 조합(Appium 3 + XCUITest driver 12)과 메이저 버전을 맞춘다.
+          # 버전을 비워 두면 최신 driver가 더 높은 Appium 서버를 요구해 설치가 실패한다(driver 13은 Appium 4 필요)
+          npm install -g appium@3
+          appium driver install xcuitest@12
+          nohup appium > "$LOG_DIR/appium.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -fs http://127.0.0.1:4723/status >/dev/null && exit 0; sleep 2; done
+          echo "Appium이 뜨지 않았습니다" >&2
+          exit 1
+
+      - name: 스모크 테스트
+        working-directory: e2e
+        # 첫 세션에서 WebDriverAgent를 새로 빌드하므로 launch timeout을 넉넉히 둔다
+        run: |
+          ./gradlew smokeTest --no-daemon \
+            -Dios.device="$SIMULATOR_NAME" \
+            -Dappium.headless=true \
+            -Dios.version="$IOS_VERSION" \
+            -Dappium.wdaLaunchTimeoutMs=600000
+
+      - name: 실패 시 로그 보관
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-smoke-logs
+          path: |
+            ${{ env.LOG_DIR }}
+            e2e/build/reports/tests/smokeTest
+            e2e/build/test-results/smokeTest
+          retention-days: 7

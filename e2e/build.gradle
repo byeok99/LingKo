@@ -21,9 +21,32 @@ dependencies {
     testImplementation 'org.junit.platform:junit-platform-launcher'
 }
 
-// 시뮬레이터·Appium 서버·e2e 프로필 backend가 있어야 하므로 backend CI와 분리해 수동 실행한다
+// 실행 환경 값(-Dios.device=... 등)은 Gradle JVM에만 들어오므로 테스트 JVM으로 넘긴다(BaseTest·TestSupportApi가 읽는다)
+def forwardedProperties = ['ios.device', 'ios.version', 'ios.udid', 'appium.url', 'api.url', 'appium.wdaLaunchTimeoutMs', 'appium.headless']
+tasks.withType(Test).configureEach {
+    forwardedProperties.each { name ->
+        def value = System.getProperty(name)
+        if (value != null) {
+            systemProperty name, value
+        }
+    }
+}
+
+// 전체 E2E. 시뮬레이터·Appium 서버·e2e 프로필 backend가 있어야 하므로 로컬에서 수동 실행한다(scripts/e2e-run.sh)
 test {
     useJUnitPlatform()
     // TC별 결과 파일 위치. scripts/e2e_to_notion.py가 읽는다
     systemProperty 'lingko.tcResults', layout.buildDirectory.file('tc-results.jsonl').get().asFile.absolutePath
+}
+
+// 핵심 흐름 스모크(@Tag("smoke"))만 돈다. CI가 모든 PR마다 필수로 실행하므로 전체 E2E보다 짧게 유지한다
+tasks.register('smokeTest', Test) {
+    description = 'Runs @Tag("smoke") E2E tests only.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'smoke'
+    }
+    systemProperty 'lingko.tcResults', layout.buildDirectory.file('smoke-results.jsonl').get().asFile.absolutePath
 }
