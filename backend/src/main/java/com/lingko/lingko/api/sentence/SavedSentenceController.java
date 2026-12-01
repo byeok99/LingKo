@@ -2,9 +2,9 @@ package com.lingko.lingko.api.sentence;
 
 import com.lingko.lingko.api.sentence.dto.SavedSentenceListResponse;
 import com.lingko.lingko.api.sentence.dto.SavedSentenceResponse;
-import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.sentence.service.SavedSentenceService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -16,15 +16,14 @@ import org.springframework.web.bind.annotation.*;
 public class SavedSentenceController {
 
     private final SavedSentenceService savedSentenceService;
-    private final ActiveSessionAuthenticator activeSessionAuthenticator;
 
     /** 저장한 문장을 최근 저장 순으로 반환한다. */
     @GetMapping
     public SavedSentenceListResponse getSavedSentences(
-            @RequestHeader(value = "Authorization", required = false) String authorization
+            @AuthenticationPrincipal Long userId
     ) {
         return savedSentenceService.findSaved(
-                activeSessionAuthenticator.authenticateBearer(authorization)
+                userId
         );
     }
 
@@ -36,11 +35,11 @@ public class SavedSentenceController {
      */
     @PatchMapping("/{sentenceId}")
     public SavedSentenceResponse toggleSavedSentence(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @PathVariable Long sentenceId
     ) {
         return savedSentenceService.toggle(
-                activeSessionAuthenticator.authenticateBearer(authorization),
+                userId,
                 sentenceId
         );
     }

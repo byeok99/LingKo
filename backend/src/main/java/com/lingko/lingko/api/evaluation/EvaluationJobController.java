@@ -4,12 +4,12 @@ import com.lingko.lingko.api.evaluation.dto.EvaluationJobRequest;
 import com.lingko.lingko.api.evaluation.dto.EvaluationJobResponse;
 import com.lingko.lingko.api.evaluation.dto.EvaluationUploadRequest;
 import com.lingko.lingko.api.evaluation.dto.EvaluationUploadResponse;
-import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.evaluation.service.EvaluationJobService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,36 +27,33 @@ import org.springframework.web.bind.annotation.RestController;
 public class EvaluationJobController {
 
     private final EvaluationJobService jobService;
-    private final ActiveSessionAuthenticator activeSessionAuthenticator;
 
     @PostMapping("/uploads")
     public ResponseEntity<EvaluationUploadResponse> prepareUpload(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @Valid @RequestBody EvaluationUploadRequest request
     ) {
-        Long userId = activeSessionAuthenticator.authenticateBearer(authorization);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(jobService.prepareUpload(userId, request));
     }
 
     @PostMapping("/jobs")
     public ResponseEntity<EvaluationJobResponse> createJob(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody EvaluationJobRequest request
     ) {
-        Long userId = activeSessionAuthenticator.authenticateBearer(authorization);
         return ResponseEntity.accepted()
                 .body(jobService.createJob(userId, idempotencyKey, request));
     }
 
     @GetMapping("/jobs/{jobId}")
     public EvaluationJobResponse getJob(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @PathVariable String jobId
     ) {
         return jobService.getJob(
-                activeSessionAuthenticator.authenticateBearer(authorization),
+                userId,
                 jobId
         );
     }

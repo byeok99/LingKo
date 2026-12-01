@@ -5,16 +5,15 @@ import com.lingko.lingko.api.auth.dto.OAuthLoginRequest;
 import com.lingko.lingko.api.auth.dto.ReviewLoginRequest;
 import com.lingko.lingko.api.auth.dto.RefreshTokenRequest;
 import com.lingko.lingko.core.domain.auth.service.AuthService;
-import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.user.service.AccountDeletionService;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -28,7 +27,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
-    private final ActiveSessionAuthenticator activeSessionAuthenticator;
     private final AccountDeletionService accountDeletionService;
     private final ReviewAccessGuard reviewAccessGuard;
 
@@ -78,10 +76,9 @@ public class AuthController {
     @DeleteMapping("/account")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteAccount(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @Valid @RequestBody RefreshTokenRequest request
     ) {
-        Long userId = activeSessionAuthenticator.authenticateBearer(authorization);
         accountDeletionService.deleteAccount(userId, request);
     }
 }

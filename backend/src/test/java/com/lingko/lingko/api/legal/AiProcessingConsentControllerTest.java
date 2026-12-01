@@ -1,7 +1,6 @@
 package com.lingko.lingko.api.legal;
 
 import com.lingko.lingko.api.legal.dto.AiProcessingConsentResponse;
-import com.lingko.lingko.core.domain.auth.exception.AuthException;
 import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.legal.service.AiProcessingConsentService;
 import org.junit.jupiter.api.Test;
@@ -26,8 +25,7 @@ class AiProcessingConsentControllerTest {
 
     @Test
     void requiresAuthenticationForReadAndWrite() throws Exception {
-        // Given
-        when(authenticator.authenticateBearer(null)).thenThrow(new AuthException("Missing bearer token"));
+        // Given: Authorization header 없음. filter가 익명으로 두고 entry point가 401로 응답한다
 
         // When & Then
         mvc.perform(get("/api/legal/ai-consent")).andExpect(status().isUnauthorized());

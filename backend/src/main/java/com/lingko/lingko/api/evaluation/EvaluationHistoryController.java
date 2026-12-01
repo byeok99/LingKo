@@ -3,7 +3,6 @@ package com.lingko.lingko.api.evaluation;
 import com.lingko.lingko.api.evaluation.dto.PracticeHistoryResponse;
 import com.lingko.lingko.api.evaluation.dto.WeakSoundListResponse;
 import com.lingko.lingko.api.evaluation.dto.SoundDetailResponse;
-import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.evaluation.service.EvaluationHistoryService;
 import com.lingko.lingko.core.domain.evaluation.service.WeakSoundService;
 import jakarta.validation.constraints.Max;
@@ -12,9 +11,9 @@ import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -30,19 +29,18 @@ public class EvaluationHistoryController {
 
     private final EvaluationHistoryService historyService;
     private final WeakSoundService weakSoundService;
-    private final ActiveSessionAuthenticator activeSessionAuthenticator;
 
     /**
      * 활성 Bearer 세션 사용자의 기록을 제한된 크기의 한 page로 반환한다.
      */
     @GetMapping("/me")
     public PracticeHistoryResponse getMyEvaluationHistory(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size
     ) {
         return historyService.findHistory(
-                activeSessionAuthenticator.authenticateBearer(authorization),
+                userId,
                 page,
                 size
         );
@@ -56,11 +54,11 @@ public class EvaluationHistoryController {
      */
     @GetMapping("/me/weak-sounds")
     public WeakSoundListResponse getMyWeakSounds(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @RequestParam(defaultValue = "3") @Min(1) @Max(20) int limit
     ) {
         return weakSoundService.findWeakSounds(
-                activeSessionAuthenticator.authenticateBearer(authorization),
+                userId,
                 limit
         );
     }
@@ -74,11 +72,11 @@ public class EvaluationHistoryController {
      */
     @GetMapping("/me/sounds/{character}")
     public SoundDetailResponse getMySoundDetail(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @PathVariable @NotBlank @Size(max = 8) String character
     ) {
         return weakSoundService.findSoundDetail(
-                activeSessionAuthenticator.authenticateBearer(authorization),
+                userId,
                 character
         );
     }
