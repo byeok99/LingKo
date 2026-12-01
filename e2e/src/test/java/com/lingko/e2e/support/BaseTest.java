@@ -4,10 +4,18 @@ import io.appium.java_client.AppiumDriver;
 import io.appium.java_client.InteractsWithApps;
 import io.appium.java_client.ios.IOSDriver;
 import io.appium.java_client.ios.options.XCUITestOptions;
+import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.WebDriverException;
 
 /**
  * 테스트마다 시뮬레이터에 설치된 E2E 앱으로 Appium 세션을 열고 닫는다.
@@ -55,6 +63,30 @@ public abstract class BaseTest {
         apps.terminateApp(BUNDLE_ID);
         apps.activateApp(BUNDLE_ID);
     }
+
+    // 실패 증거(스크린샷·화면 구조)를 둘 곳. CI는 실패 시 이 폴더를 artifact로 올리고 Notion Defect의 Evidence 링크로 찾아간다
+    private static final Path FAILURE_DIR = Path.of(System.getProperty("lingko.failureDir", "build/failure-artifacts"));
+
+    /**
+     * 테스트가 실패하면 세션을 닫기 전에 그 순간의 화면을 남긴다. {@code @AfterEach}보다 먼저 도는 콜백이라 세션이 살아 있다.
+     * 앱을 아직 띄우지 않았거나(driver null) 세션이 이미 끊겼으면 남길 화면이 없으므로 조용히 건너뛰고,
+     * 원래 실패가 결과로 남도록 여기서 생긴 오류는 테스트 결과에 섞지 않는다.
+     */
+    @RegisterExtension
+    final AfterTestExecutionCallback captureOnFailure = context -> {
+        if (context.getExecutionException().isEmpty() || driver == null) {
+            return;
+        }
+        String name = (context.getRequiredTestClass().getSimpleName() + "-" + context.getRequiredTestMethod().getName())
+                .replaceAll("[^A-Za-z0-9._-]", "_");
+        try {
+            Files.createDirectories(FAILURE_DIR);
+            Files.write(FAILURE_DIR.resolve(name + ".png"), driver.getScreenshotAs(OutputType.BYTES));
+            Files.writeString(FAILURE_DIR.resolve(name + ".xml"), driver.getPageSource(), StandardCharsets.UTF_8);
+        } catch (IOException | WebDriverException e) {
+            System.err.println("실패 화면을 남기지 못했다: " + e.getMessage());
+        }
+    };
 
     @AfterEach
     void closeSession() {
