@@ -41,7 +41,7 @@ CI 성공은 운영 배포를 의미하지 않습니다. 현재 workflow는 검�
 
 `.github/workflows/e2e-smoke.yml`(job 이름 `E2E smoke`)은 `develop`으로 가는 모든 PR과 `develop` push에서 핵심 흐름 스모크(`EvaluationSmokeTest`, `@Tag("smoke")`)를 돌립니다. 흐름은 홈 → 추천 문장 선택 → 녹음 → 제출 → 평가 대기(`Scoring`) → 결과 점수 → 평가 기회 1회 차감(화면·서버) → 기록 탭 새 기록입니다.
 
-- GitHub 호스팅 macOS runner(`macos-14`)에서 MySQL 8.0(Homebrew), Backend(`local,e2e`, `bootJar`), iOS 시뮬레이터, E2E 앱 빌드, Appium을 차례로 띄우고 `cd e2e && ./gradlew smokeTest`를 실행합니다. 첫 세션에서 WebDriverAgent를 빌드하므로 `-Dappium.wdaLaunchTimeoutMs=600000`을 줍니다.
+- GitHub 호스팅 macOS runner(`macos-15`)에서 MySQL 8.0(Homebrew), Backend(`local,e2e`, `bootJar`), iOS 시뮬레이터, E2E 앱 빌드, Appium을 차례로 띄우고 `cd e2e && ./gradlew smokeTest`를 실행합니다. 첫 세션에서 WebDriverAgent를 빌드하므로 `-Dappium.wdaLaunchTimeoutMs=600000`을 줍니다.
 - 외부 서비스 없이 돌도록 Backend는 e2e 프로필 가짜 구현(로컬 음성 저장소·고정 점수 평가기·영상 없음, 「E2E 테스트 세션」 절)을, 앱은 E2E 빌드의 가짜 녹음기(`lib/e2e/fake_audio_recorder_service.dart`, 코드로 만든 16kHz mono WAV)를 씁니다. 그래서 화면·API·서버 상태 전이는 운영 코드 그대로 검증하고, 마이크·Azure·S3·Replicate 연동 자체는 검증하지 않습니다.
 - 필수 체크이므로 경로 필터를 두지 않습니다. 실패하면 Backend·Appium 로그와 테스트 리포트가 `e2e-smoke-logs` artifact로 7일간 남습니다.
 - 로컬에서 같은 검사: `cd e2e && ./gradlew smokeTest`(Backend는 API 프로세스에 worker를 켠 `local,e2e`, 앱은 E2E 빌드).
