@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 
 import 'api/api_client.dart';
 import 'app/lingko_app.dart';
+import 'e2e/fake_audio_recorder_service.dart';
 import 'models/auth_session.dart';
+import 'services/audio_recorder_service.dart';
 import 'services/auth_session_store.dart';
 
 // 동의 흐름을 테스트할 때만 --dart-define=LINGKO_E2E_CONSENTED=false로 빌드한다.
@@ -38,5 +40,12 @@ Future<void> main() async {
   );
   await AuthSessionStore().save(AuthSession.fromJson(json));
 
-  runApp(const LingKoApp());
+  // 녹음은 마이크 대신 코드로 만든 WAV를 쓴다(CI에 마이크가 없고, 결과를 고정하기 위해). 권한 확인은 실제 녹음기에 맡긴다
+  runApp(
+    LingKoApp(
+      audioRecorderService: FakeAudioRecorderService(
+        permissionSource: RecordAudioRecorderService(),
+      ),
+    ),
+  );
 }

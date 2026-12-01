@@ -6,6 +6,7 @@ import io.appium.java_client.ios.IOSDriver;
 import io.appium.java_client.ios.options.XCUITestOptions;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
 
 /**
@@ -24,6 +25,10 @@ public abstract class BaseTest {
     private static final String APPIUM_URL = System.getProperty("appium.url", "http://127.0.0.1:4723");
     private static final String DEVICE_NAME = System.getProperty("ios.device", "iPhone 15 LingKo");
     private static final String PLATFORM_VERSION = System.getProperty("ios.version", "18.3");
+    // WebDriverAgent를 시뮬레이터에 처음 설치·실행하는 데 기다릴 시간. 로컬은 이미 설치돼 있어 기본값이면 되지만,
+    // CI는 매번 새 시뮬레이터에 WebDriverAgent를 빌드하므로 몇 분이 걸려 -Dappium.wdaLaunchTimeoutMs로 늘린다
+    private static final Duration WDA_LAUNCH_TIMEOUT =
+            Duration.ofMillis(Long.getLong("appium.wdaLaunchTimeoutMs", 60_000));
     // Simulator가 같은 앱의 권한을 바꿀 때도 쓴다
     static final String BUNDLE_ID = "com.byeok.lingko";
 
@@ -64,7 +69,8 @@ public abstract class BaseTest {
                 .setNoReset(true)
                 // noReset이면 기본값이 false라 앞 테스트가 끝낸 화면을 그대로 이어받는다. 테스트가 서버 상태를 바꾼 뒤
                 // 화면이 그 값을 다시 읽고 항상 홈에서 시작하도록 세션마다 앱을 새로 실행한다(앱 데이터는 noReset으로 유지)
-                .setForceAppLaunch(true);
+                .setForceAppLaunch(true)
+                .setWdaLaunchTimeout(WDA_LAUNCH_TIMEOUT);
         try {
             return new IOSDriver(new URL(APPIUM_URL), options);
         } catch (MalformedURLException e) {
