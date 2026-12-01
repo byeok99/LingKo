@@ -11,3 +11,4 @@ ADR은 중요한 기술 선택의 배경과 결과를 보존합니다.
 | [0004](0004-separate-external-integration-tests.md) | 승인 | 외부 서비스 통합 테스트 별도 실행 |
 | [0006](0006-atomic-practice-quota-transitions.md) | 승인 | 조건부 DB UPDATE, 1시간 충전과 최초 생성용 부모 lock으로 평가 기회 정합성 보장 |
 | [0009](0009-independent-db-evaluation-worker.md) | 승인 | Queue 없이 DB polling Worker 한 개를 API와 별도 프로세스로 운영 |
+| [0010](0010-spring-security-default-deny.md) | 승인 | Spring Security filter chain으로 API 기본 거부, 기존 세션 검증 재사용 |
