@@ -28,11 +28,11 @@ Worker 철회 확인 시 작업의 `errorCode`도 같은 값이며 terminal 실�
 | 400 | `VALIDATION_FAILED` | DTO 필수값·형식 누락 | 해당 입력 또는 녹음 상태 안내 |
 | 400 | `INVALID_REQUEST` | S3 객체 소유권·메타데이터 불일치, 동의 문서 버전이 서버 현재 버전과 다르거나 필수 동의가 누락된 경우 | 사용자 입력 또는 업로드 상태 확인. 동의 관련이면 최신 문서 버전을 다시 받아 동의 화면을 표시 |
 | 400 | `INVALID_REQUEST` (고정 메시지) | 잘못된 JSON, 필수 query·header 누락, 경로·query 타입 불일치, 파라미터 범위 위반. 내부 파서·타입 정보를 숨기기 위해 메시지는 `Request is invalid`로 고정 | 요청 형식 확인 |
-| 404 | `NOT_FOUND` | 존재하지 않는 경로 | 앱에서는 발생하지 않아야 함. 호출 경로 확인 |
-| 405 | `METHOD_NOT_ALLOWED` | 경로는 있으나 HTTP method가 다름. `Allow` Header 포함 | 호출 method 확인 |
+| 404 | `NOT_FOUND` | 존재하지 않는 경로. 공개 목록 밖의 경로는 인증된 요청일 때만 404이고 토큰이 없으면 401 | 앱에서는 발생하지 않아야 함. 호출 경로 확인 |
+| 405 | `METHOD_NOT_ALLOWED` | 경로는 있으나 HTTP method가 다름. `Allow` Header 포함. 404와 같은 이유로 토큰이 없으면 401 | 호출 method 확인 |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | JSON endpoint에 다른 `Content-Type` 전송 | `application/json` 사용 |
 | 400 | `INVALID_AD_REWARD_CALLBACK` | AdMob SSV 서명 또는 지급 정책 불일치 | 앱에서 호출하지 않음. 서버 보안 로그와 AdMob 설정 확인 |
-| 401 | `AUTHENTICATION_FAILED` | Bearer 토큰 누락·만료·검증 실패 또는 심사용 접근 검증 실패 | 세션 갱신 또는 재로그인. 심사용 접근은 설정·코드·계정 존재 여부를 서버 응답으로 구분하지 않음 |
+| 401 | `AUTHENTICATION_FAILED` | Bearer 토큰 누락·만료·검증 실패 또는 심사용 접근 검증 실패. 보호 경로에서는 본문 검증(400)보다 먼저 판정 | 세션 갱신 또는 재로그인. 심사용 접근은 설정·코드·계정 존재 여부를 서버 응답으로 구분하지 않음 |
 | 404 | `SENTENCE_NOT_FOUND` | 추천 문장 ID가 없거나 비활성 | 목록 재조회 |
 | 404 | `EVALUATION_JOB_NOT_FOUND` | 작업 ID가 없거나 다른 사용자 소유 | 작업 생성 상태 확인 |
 | 404 | `AD_REWARD_SESSION_NOT_FOUND` | 보상 token이 없거나 다른 사용자 소유 | 새 광고 보상 session 생성 |

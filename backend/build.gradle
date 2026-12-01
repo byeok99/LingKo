@@ -74,6 +74,10 @@ dependencies {
 	// 로컬 개발용 OpenAPI 문서·Swagger UI. 노출 여부는 SPRINGDOC_ENABLED(기본 false)로만 켠다.
 	// 2.8.x가 Spring Boot 3.4 지원 라인이다.
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.9'
+	// 새 endpoint가 인증 호출을 빠뜨려도 열리지 않도록 기본 거부 filter chain을 둔다.
+	// JWT·세션 검증은 기존 ActiveSessionAuthenticator를 그대로 쓰므로 resource-server는 쓰지 않는다.
+	implementation 'org.springframework.boot:spring-boot-starter-security'
+	testImplementation 'org.springframework.security:spring-security-test'
 }
 
 tasks.named('test') {

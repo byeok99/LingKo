@@ -10,6 +10,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import com.lingko.lingko.api.auth.SecurityConfig;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -30,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 약관 동의 상태 endpoint의 인증·validation·사용자 귀속 계약을 검증한다.
  */
+@Import(SecurityConfig.class)
 @WebMvcTest(LegalConsentController.class)
 class LegalConsentControllerTest {
 

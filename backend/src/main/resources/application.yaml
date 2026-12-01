@@ -1,6 +1,9 @@
 spring:
   application:
     name: lingko
+  autoconfigure:
+    # 인증은 Bearer token filter만 쓴다. 기본 in-memory 사용자와 기동 로그의 생성 비밀번호를 만들지 않는다.
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:lingko}
     username: ${DB_USER:lingko}
