@@ -131,6 +131,21 @@ jobs:
           echo "Appium이 뜨지 않았습니다" >&2
           exit 1
 
+      # 막 뜬 Backend는 처음 받는 인증 API를 느리게 처리한다(JIT·지연 초기화). 앱의 API timeout은 8초인데 CI에서
+      # 첫 GET /api/legal/consent가 10~14초 걸려, 앱이 동의 상태 확인 실패로 동의 화면에 머물러(fail-closed) 스모크가
+      # 실패했다. 테스트 전에 앱이 시작할 때 부르는 API를 미리 두 번 호출해 데운다(두 번째 시간이 실제 응답 수준)
+      - name: Backend 예열
+        run: |
+          TOKEN="$(curl -fs -X POST -H 'Content-Type: application/json' -d '{}' "$API_BASE_URL/test-support/sessions?consented=true" \
+            | python3 -c 'import sys,json;print(json.load(sys.stdin)["accessToken"])')"
+          for round in 1 2; do
+            for path in /api/legal/consent /api/legal/ai-consent /api/quota/today "/api/sentences/recommended?limit=10" \
+                /api/sentences/saved "/api/evaluations/me?size=20" /api/evaluations/me/weak-sounds; do
+              curl -s -o /dev/null -m 60 -H "Authorization: Bearer $TOKEN" \
+                -w "round $round %{http_code} %{time_total}s $path\n" "$API_BASE_URL$path"
+            done
+          done
+
       - name: 스모크 테스트
         id: smoke
         working-directory: e2e
