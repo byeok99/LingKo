@@ -3,14 +3,13 @@ package com.lingko.lingko.api.quota;
 import com.lingko.lingko.api.quota.dto.PracticeQuotaResponse;
 import com.lingko.lingko.api.quota.dto.AdRewardSessionResponse;
 import com.lingko.lingko.api.quota.dto.AdRewardSessionStatusResponse;
-import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.quota.service.PracticeQuotaService;
 import com.lingko.lingko.core.domain.quota.service.AdRewardService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.HttpStatus;
@@ -25,7 +24,6 @@ import org.springframework.http.ResponseEntity;
 public class PracticeQuotaController {
 
     private final PracticeQuotaService quotaService;
-    private final ActiveSessionAuthenticator activeSessionAuthenticator;
     private final AdRewardService adRewardService;
 
     /**
@@ -33,9 +31,9 @@ public class PracticeQuotaController {
      */
     @GetMapping("/today")
     public PracticeQuotaResponse getTodayQuota(
-            @RequestHeader(value = "Authorization", required = false) String authorization
+            @AuthenticationPrincipal Long userId
     ) {
-        return quotaService.getTodayQuota(activeSessionAuthenticator.authenticateBearer(authorization));
+        return quotaService.getTodayQuota(userId);
     }
 
     /**
@@ -44,19 +42,17 @@ public class PracticeQuotaController {
      */
     @PostMapping("/ad-reward-sessions")
     public AdRewardSessionResponse createAdRewardSession(
-            @RequestHeader(value = "Authorization", required = false) String authorization
+            @AuthenticationPrincipal Long userId
     ) {
-        Long userId = activeSessionAuthenticator.authenticateBearer(authorization);
         return adRewardService.createSession(userId);
     }
 
     /** token을 보유한 다른 사용자가 처리 상태를 조회하지 못하게 인증 user와 함께 조회한다. */
     @GetMapping("/ad-reward-sessions/{sessionToken}")
     public AdRewardSessionStatusResponse getAdRewardSessionStatus(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @AuthenticationPrincipal Long userId,
             @PathVariable String sessionToken
     ) {
-        Long userId = activeSessionAuthenticator.authenticateBearer(authorization);
         return adRewardService.getSessionStatus(userId, sessionToken);
     }
 
