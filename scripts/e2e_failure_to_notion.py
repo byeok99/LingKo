@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """E2E smoke 실패를 Notion QA의 Defect DB에 버그 리포트 1건으로 올린다.
 
-CI(.github/workflows/e2e-smoke.yml)가 스모크 테스트 단계가 실패했을 때만 부른다. 준비 단계(MySQL·빌드·Appium)
+CI(.github/workflows/e2e-smoke.yml)가 develop 병합 뒤 스모크 테스트 단계가 실패했을 때만 부른다(PR 실패는 제외). 준비 단계(MySQL·빌드·Appium)
 실패는 제품 결함이 아니므로 올리지 않는다. 결과 파일(smoke-results.jsonl)에서 FAILED 테스트를 읽어
 재현 단계·기대 결과·실제 결과·환경·증거(실행 링크)를 채우고 Status=Open, 발견 경로=자동화 실행으로 만든다.
 
@@ -90,7 +90,7 @@ def main():
     parser = argparse.ArgumentParser(description="E2E smoke 실패를 Notion Defect로 등록")
     parser.add_argument("--results", default="e2e/build/smoke-results.jsonl")
     parser.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
-    parser.add_argument("--context", required=True, help="예: PR #184, develop")
+    parser.add_argument("--context", required=True, help="예: develop")
     parser.add_argument("--run-url", default="")
     parser.add_argument("--runner", default="macos-15")
     parser.add_argument("--ios-version", default="")

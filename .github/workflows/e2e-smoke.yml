@@ -155,15 +155,16 @@ jobs:
             e2e/build/failure-artifacts
           retention-days: 7
 
-      # 테스트 단계가 실패했을 때만 Notion QA Defect DB에 버그 리포트를 올린다. 준비 단계 실패(MySQL·빌드·Appium)는
+      # develop에 병합된 뒤(push·수동 실행) 테스트 단계가 실패했을 때만 Notion QA Defect DB에 버그 리포트를 올린다.
+      # PR 실패는 작성자가 병합 전에 바로 고치는 작업 중 상태라 올리지 않는다. 준비 단계 실패(MySQL·빌드·Appium)도
       # 제품 결함이 아니라 올리지 않는다. 같은 커밋 재실행은 중복 등록하지 않고, 리포트 실패가 CI 결과를 바꾸지 않게 한다
       - name: 실패 시 Notion 버그 리포트
-        if: failure() && steps.smoke.outcome == 'failure'
+        if: failure() && steps.smoke.outcome == 'failure' && github.event_name != 'pull_request'
         continue-on-error: true
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-          CONTEXT: ${{ github.event_name == 'pull_request' && format('PR #{0}', github.event.pull_request.number) || github.ref_name }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CONTEXT: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 scripts/e2e_failure_to_notion.py \

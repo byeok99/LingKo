@@ -45,7 +45,7 @@ CI 성공은 운영 배포를 의미하지 않습니다. 현재 workflow는 검�
 - 외부 서비스 없이 돌도록 Backend는 e2e 프로필 가짜 구현(로컬 음성 저장소·고정 점수 평가기·영상 없음, 「E2E 테스트 세션」 절)을, 앱은 E2E 빌드의 가짜 녹음기(`lib/e2e/fake_audio_recorder_service.dart`, 코드로 만든 16kHz mono WAV)를 씁니다. 그래서 화면·API·서버 상태 전이는 운영 코드 그대로 검증하고, 마이크·Azure·S3·Replicate 연동 자체는 검증하지 않습니다.
 - 필수 체크이므로 경로 필터를 두지 않습니다. 실패하면 Backend·Appium 로그와 테스트 리포트가 `e2e-smoke-logs` artifact로 7일간 남습니다.
 - 실패 증거: 테스트가 실패하면 그 순간의 스크린샷과 화면 구조(page source)를 `e2e/build/failure-artifacts/`에 남기고 artifact에 포함합니다(`BaseTest`).
-- 실패 시 Notion 버그 리포트: 스모크 테스트 단계가 실패하면 `scripts/e2e_failure_to_notion.py`가 Notion QA `Defect` DB에 1건을 올립니다(Status `Open`, 발견 경로 `자동화 실행`, 재현 단계·기대/실제 결과·환경, Evidence는 실행 링크). 준비 단계 실패는 올리지 않고, 같은 커밋의 재실행은 처리 중 Defect가 있으면 새로 만들지 않습니다. 원인은 비워 두므로 분석 결과 CI 환경 문제·flaky면 `Rejected`로 바꿉니다. 저장소 secret `NOTION_TOKEN`이 필요하며, 없으면 경고만 남기고 건너뜁니다. 리포트 단계 실패는 CI 결과를 바꾸지 않습니다. 회귀 확인: `./scripts/tests/e2e-failure-to-notion-test.sh`
+- 실패 시 Notion 버그 리포트: `develop`에 병합된 뒤(push·수동 실행) 스모크 테스트 단계가 실패하면 `scripts/e2e_failure_to_notion.py`가 Notion QA `Defect` DB에 1건을 올립니다(Status `Open`, 발견 경로 `자동화 실행`, 재현 단계·기대/실제 결과·환경, Evidence는 실행 링크). PR 실패는 작성자가 병합 전에 고치는 작업 중 상태라 올리지 않고(PR 화면의 체크 결과로 충분), 준비 단계 실패도 올리지 않습니다. 같은 커밋의 재실행은 처리 중 Defect가 있으면 새로 만들지 않습니다. 원인은 비워 두므로 분석 결과 CI 환경 문제·flaky면 `Rejected`로 바꿉니다. 저장소 secret `NOTION_TOKEN`이 필요하며, 없으면 경고만 남기고 건너뜁니다. 리포트 단계 실패는 CI 결과를 바꾸지 않습니다. 회귀 확인: `./scripts/tests/e2e-failure-to-notion-test.sh`
 - 로컬에서 같은 검사: `cd e2e && ./gradlew smokeTest`(Backend는 API 프로세스에 worker를 켠 `local,e2e`, 앱은 E2E 빌드).
 
 ## develop 병합 보호
