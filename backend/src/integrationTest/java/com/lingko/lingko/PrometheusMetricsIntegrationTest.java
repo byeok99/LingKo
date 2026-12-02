@@ -19,8 +19,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>보장 대상:
  * <ul>
  *   <li>Grafana dashboard가 조회하는 JVM·Tomcat·HikariCP·HTTP 지표가 Prometheus에 모두 노출된다.</li>
- *   <li>CloudWatch로 가는 StatsD registry에는 여전히 allowlist 지표만 남는다. allowlist를 StatsD 전용으로
- *       옮기면서 운영 CloudWatch 비용·cardinality 계약이 깨지지 않았는지 확인하는 회귀 테스트다.</li>
+ *   <li>CloudWatch로 가는 StatsD registry에는 Alarm용 worker 지표만 남는다. custom metric 무료 한도(10개)와
+ *       cardinality 계약이 깨지지 않았는지 확인하는 회귀 테스트다.</li>
  * </ul>
  * 기본값에서 닫혀 있는 계약은 {@link ActuatorHealthIntegrationTest}가 검증한다.
  */
@@ -57,16 +57,13 @@ class PrometheusMetricsIntegrationTest {
     }
 
     @Test
-    void keepsCloudWatchAllowlistOnStatsdRegistry() {
-        // Given: StatsD export를 켠 context (class 설정)
+    void keepsCloudWatchAllowlistOnStatsdRegistry() throws Exception {
+        // Given: StatsD export를 켠 context (class 설정). HTTP 지표가 생기도록 요청을 한 번 보낸다
+        mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
 
-        // Then: allowlist 지표는 남는다
-        assertThat(statsdMeterRegistry.find("jvm.memory.used").meters()).isNotEmpty();
-        assertThat(statsdMeterRegistry.find("hikaricp.connections.active").meters()).isNotEmpty();
-
-        // Then: allowlist 밖 지표는 StatsD에서 걸러진다
-        assertThat(statsdMeterRegistry.find("process.cpu.usage").meters()).isEmpty();
-        assertThat(statsdMeterRegistry.find("hikaricp.connections.max").meters()).isEmpty();
-        assertThat(statsdMeterRegistry.find("jvm.threads.peak").meters()).isEmpty();
+        // Then: integration profile은 worker를 끄므로 이 context는 API 구성과 같다. API는 CloudWatch로 보낼
+        // 지표가 없어 StatsD registry가 비어야 한다. 과금 대부분을 차지하던 HTTP·JVM·HikariCP 지표는
+        // Prometheus에만 남는다(exposesDashboardMetricsWhenEnabled). worker 지표 통과는 단위 테스트가 검증한다.
+        assertThat(statsdMeterRegistry.getMeters()).isEmpty();
     }
 }

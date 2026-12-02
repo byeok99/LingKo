@@ -91,7 +91,7 @@ flowchart LR
     App -- "광고 시청" --> AdMob
     API -. "ID Token 서명 검증" .-> IdP
     AdMob -- "SSV callback" --> API
-    API -- "StatsD · awslogs" --> CW
+    API -- "awslogs" --> CW
     Worker -- "StatsD · awslogs" --> CW
 
     classDef client fill:#E8F1FF,stroke:#3B82F6,stroke-width:1.5px,color:#0F172A

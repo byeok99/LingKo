@@ -67,11 +67,7 @@ require_metric() {
 require_metric CWAgent mem_used_percent Name=InstanceId,Value="$instance_id"
 require_metric CWAgent disk_used_percent \
   Name=InstanceId,Value="$instance_id" Name=path,Value=/ Name=fstype,Value=ext4
-for service in api worker; do
-  require_metric CWAgent jvm_memory_used \
-    Name=InstanceId,Value="$instance_id" Name=environment,Value=prod \
-    Name=service,Value="$service" Name=metric_type,Value=gauge
-done
+# API는 StatsD를 보내지 않고 worker도 Alarm 지표만 보낸다(custom metric 무료 한도). heartbeat로 StatsD 경로를 확인한다.
 require_metric CWAgent lingko_evaluation_worker_heartbeat_age_seconds \
   Name=InstanceId,Value="$instance_id" Name=environment,Value=prod \
   Name=service,Value=worker Name=metric_type,Value=gauge

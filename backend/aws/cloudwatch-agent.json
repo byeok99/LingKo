@@ -25,9 +25,7 @@
           "/"
         ],
         "measurement": [
-          "used_percent",
-          "inodes_free",
-          "inodes_total"
+          "used_percent"
         ],
         "drop_device": true,
         "ignore_file_system_types": [

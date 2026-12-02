@@ -7,20 +7,30 @@ LingKo 운영 환경은 EC2 한 대의 Docker Compose에서 API, 평가 Worker, 
 ```text
 EC2 CPU·Network·Status ──────────────────────┐
 CloudWatch Agent → Memory·Disk              ├→ CloudWatch → Alarm → SNS email
-Spring Micrometer → StatsD UDP → Agent      │
+Worker Micrometer → StatsD UDP → Agent      │
 Spring stdout → Docker awslogs              ┘
 ```
 
-- namespace: `CWAgent`(Agent와 Spring custom metric), `AWS/EC2`(기본 지표)
+- namespace: `CWAgent`(Agent와 Worker custom metric), `AWS/EC2`(기본 지표)
 - Log Group: `/lingko/prod/api`, `/lingko/prod/worker`, 보존 14일
 - Dashboard: `LingKo-Prod`
-- 공통 dimension: `InstanceId`, `environment=prod`, `service=api|worker`
+- 공통 dimension: `InstanceId`, Worker 지표는 `environment=prod`, `service=worker`
 - `userId`, `requestId`, `jobId`, 문장과 S3 object key는 Metric dimension으로 사용하지 않습니다.
 - `/actuator/health`만 노출하며 정상은 `200 {"status":"UP"}`, DB 장애는 상세 정보 없이 `503 {"status":"DOWN"}`입니다. `/actuator/prometheus`는 로컬 부하 측정용 관측 스택([로컬 개발](../development/local-development.md#부하-측정용-관측-스택))에서만 열고 운영에서는 만들지 않습니다.
 
-StatsD는 기존 CloudWatch Agent를 재사용합니다. 애플리케이션이 CloudWatch API로 직접 push하지 않으므로 CloudWatch 장애나 UDP 유실이 요청 처리를 막지 않으며, 같은 지표를 두 경로로 중복 전송하지 않습니다. export allowlist는 JVM heap, GC pause, live thread, HTTP, HikariCP와 `lingko.*`만 허용합니다. allowlist는 StatsD registry에만 적용하므로, 로컬 Prometheus registry는 CPU·Tomcat thread·HikariCP 대기시간 같은 진단 지표까지 모두 수집합니다.
+StatsD는 기존 CloudWatch Agent를 재사용합니다. 애플리케이션이 CloudWatch API로 직접 push하지 않으므로 CloudWatch 장애나 UDP 유실이 요청 처리를 막지 않으며, 같은 지표를 두 경로로 중복 전송하지 않습니다.
 
-Agent JSON에는 설치 version의 공식 schema가 허용하는 `service_address`, 수집·집계 주기와 `metric_separator`만 사용합니다. CloudWatch Agent는 `#tag:value`가 포함된 StatsD 형식을 지원하므로 legacy Telegraf 속성인 `parse_data_dog_tags`를 JSON에 추가하지 않습니다. p50·p95 생성은 Agent의 비지원 `percentiles` 속성이 아니라 Spring의 `management.metrics.distribution.percentiles`가 책임집니다.
+**custom metric은 CloudWatch 무료 한도(월 10개) 안에서 운영합니다.** CloudWatch는 지표 이름과 dimension 값의 조합마다 과금하고, StatsD tag는 dimension이 됩니다. HTTP·JVM 지표와 percentile 파생 지표를 보내던 때에는 172개, 월 약 $50이 나왔습니다. 그래서 Alarm이 쓰는 지표만 보냅니다.
+
+- API는 StatsD를 보내지 않습니다(`docker-compose.prod.yml`).
+- Worker는 `ObservabilityConfig` allowlist의 **정확한 이름**만 보냅니다. 접두사 비교는 `*.percentile`, `*.active` 파생 meter까지 통과시키므로 쓰지 않습니다. 실행 결과 counter는 Alarm이 쓰는 `outcome=terminal_failure`만 보냅니다.
+- Agent는 `mem_used_percent`와 루트 `disk_used_percent`만 수집합니다.
+- 합계는 최대 5개입니다. EC2를 교체하면 `InstanceId`가 바뀌어 잠시 이전·새 지표가 겹칠 수 있으므로 여유를 둡니다. 새 지표를 추가하려면 이 한도를 다시 계산합니다.
+- API 응답시간·5xx는 요청 로그로 확인합니다([HTTP 응답시간과 5xx](#http-응답시간과-5xx)).
+
+allowlist는 StatsD registry에만 적용하므로, 로컬 Prometheus registry는 HTTP percentile·JVM·HikariCP 같은 진단 지표를 모두 수집합니다.
+
+Agent JSON에는 설치 version의 공식 schema가 허용하는 `service_address`, 수집·집계 주기와 `metric_separator`만 사용합니다. CloudWatch Agent는 `#tag:value`가 포함된 StatsD 형식을 지원하므로 legacy Telegraf 속성인 `parse_data_dog_tags`를 JSON에 추가하지 않습니다.
 
 ## 배포와 검증
 
@@ -35,21 +45,22 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 curl --fail --silent --show-error http://127.0.0.1:8080/actuator/health
 ```
 
-CloudWatch의 `CWAgent`에서 `environment=prod`, `service=api|worker` dimension과 다음 지표가 5분 이상 연속으로 들어오는지 확인합니다. CloudWatch Agent의 StatsD parser가 점을 밑줄로 정규화하므로 CloudWatch에서 조회하는 이름은 Micrometer 이름과 다릅니다.
+CloudWatch의 `CWAgent`에서 다음 지표가 5분 이상 연속으로 들어오는지 확인합니다. CloudWatch Agent의 StatsD parser가 점을 밑줄로 정규화하므로 CloudWatch에서 조회하는 이름은 Micrometer 이름과 다릅니다.
 
-- `jvm_memory_used`, `jvm_memory_max`, `statsd_jvm_gc_pause_count`, `jvm_threads_live`
-- `statsd_http_server_requests_percentile_95`, `hikaricp_connections_active|idle|pending`
-- `lingko_evaluation_pending`, `lingko_evaluation_oldest_pending_age_seconds`
-- `lingko_evaluation_expired_leases`, `lingko_evaluation_worker_heartbeat_age_seconds`
-- `lingko_evaluation_executions`, `statsd_lingko_evaluation_duration_percentile_95`
+- Agent: `mem_used_percent`, `disk_used_percent`(`path=/`, `fstype=ext4`)
+- Worker(`environment=prod`, `service=worker`): `lingko_evaluation_worker_heartbeat_age_seconds`, `lingko_evaluation_oldest_pending_age_seconds`
+- Worker, 최종 실패가 생겼을 때만: `lingko_evaluation_executions`(`outcome=terminal_failure`)
 
-Dashboard 적용 script는 Memory·Disk, API·Worker JVM과 Worker heartbeat가 최근 3시간 내 실제로 수집됐는지 확인한 후에만 Dashboard와 Alarm을 생성합니다. Gauge·counter Alarm에는 Agent가 추가하는 `metric_type` dimension까지 포함합니다.
+Dashboard 적용 script는 Memory·Disk와 Worker heartbeat가 최근 3시간 내 실제로 수집됐는지 확인한 후에만 Dashboard와 Alarm을 생성합니다. Dashboard는 지표를 직접 지정하며, 볼 때마다 `GetMetricData` 비용이 드는 SEARCH 식을 쓰지 않습니다. Gauge·counter Alarm에는 Agent가 추가하는 `metric_type` dimension까지 포함합니다.
+
+배포 후 지표 수가 무료 한도 안인지 확인합니다. 결과는 5 이하여야 합니다.
 
 ```bash
-aws cloudwatch list-metrics --region us-east-1 --namespace CWAgent \
-  --query 'Metrics[?contains(MetricName, `lingko`) || contains(MetricName, `http`)].MetricName' \
-  --output text
+aws cloudwatch list-metrics --region us-east-1 --namespace CWAgent --recently-active PT3H \
+  --query 'length(Metrics)'
 ```
+
+`--recently-active PT3H`는 최근 3시간 안에 데이터가 들어온 지표만 셉니다. 배포 직후에는 이전 버전 지표가 남아 보일 수 있으므로 배포 3시간 뒤에 확인합니다. 과금은 데이터가 들어온 시간 기준이라 이전 지표를 따로 삭제할 필요는 없습니다.
 
 Dashboard와 핵심 Alarm은 CloudShell에서 저장소를 받은 뒤 다음 환경값으로 적용합니다.
 
@@ -87,15 +98,31 @@ SDK에는 `AWS_EC2_METADATA_V1_DISABLED=true`를 전달합니다. 따라서 Inst
 
 Disk 90% critical이 울리면 같은 원인의 80% warning은 별도 장애로 대응하지 않고 critical 한 건에 연결합니다. Alarm 이름에 `warning`·`critical`을 포함해 이메일 제목에서도 심각도를 구분합니다.
 
-HTTP 5xx와 p95 Alarm은 초기 트래픽 기준선을 7일 이상 확보한 후 설정합니다. 표본이 적을 때 고정 p95 임계값은 오탐이 크므로, 우선 Dashboard로 관찰하고 `5xx >= 5/5분`, `p95 >= 5초 3/5분`을 시작 후보로 검토합니다.
+### HTTP 응답시간과 5xx
+
+API는 custom metric을 보내지 않으므로 HTTP 응답시간과 5xx는 `RequestIdFilter`의 요청 완료 로그(`status=…, outcome=…, durationMs=…`)를 CloudWatch Logs Insights로 조회합니다. 조회한 데이터 양은 Logs 무료 한도(수집·보관·조회 합산 5GB)에 포함됩니다. 범위를 필요한 기간으로 좁혀 실행합니다.
+
+Log Group `/lingko/prod/api`를 선택한 뒤:
+
+```text
+fields @timestamp, @message
+| filter @message like /HTTP request finished/
+| parse @message /status=(?<status>\d+), outcome=\w+, durationMs=(?<durationMs>\d+)/
+| stats count(*) as requests, pct(durationMs, 95) as p95Ms by bin(5m)
+```
+
+5xx만 보려면 `stats` 앞에 `| filter status >= 500`을 넣고 `stats count(*) as errors5xx by bin(5m)`으로 바꿉니다. health check 요청도 함께 집계됩니다.
+
+HTTP 5xx·p95 Alarm은 두지 않습니다. 필요해지면 Logs metric filter로 지표를 만들 수 있지만, 그것도 custom metric 한도에 포함되므로 무료 한도를 다시 계산해야 합니다.
 
 ## 비용 통제
 
-CloudWatch 비용은 실제 리전 가격표가 기준입니다. 배포 전후 Billing의 CloudWatch usage를 비교합니다.
+CloudWatch 비용은 실제 리전 가격표가 기준입니다. 배포 전후 Billing의 CloudWatch usage를 비교합니다. 목표는 무료 한도 안입니다: custom metric 10개, 표준 Alarm 10개, Dashboard 3개, Logs 5GB.
 
+- custom metric은 최대 5개(Agent 2 + Worker 3)이고, Alarm은 8개, Dashboard는 1개입니다.
 - 수집 주기는 60초이고 고해상도 지표는 사용하지 않습니다.
 - 로그는 14일 후 만료하며 `INFO`가 기본입니다.
-- 지표 allowlist와 bounded tag만 사용합니다.
+- 지표 allowlist는 정확한 이름만 허용하고 bounded tag만 사용합니다.
 - 월 예상액은 `유료 custom metric 수 × 단가 + alarm 수 × 단가 + 로그 수집 GB × 단가 + dashboard`로 계산합니다.
 - 매월 첫 영업일에 `CWAgent` metric 수, Log Group `IncomingBytes`, Alarm 수를 기록합니다.
 
