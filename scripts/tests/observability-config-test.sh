@@ -47,9 +47,17 @@ grep -Fq -- '--metric-name lingko_evaluation_oldest_pending_age_seconds' \
   "$root_dir/scripts/apply-cloudwatch-observability.sh"
 grep -Fq -- '--metric-name lingko_evaluation_executions' \
   "$root_dir/scripts/apply-cloudwatch-observability.sh"
-# heartbeat 사전 확인 1곳 + gauge Alarm 2개, counter Alarm 1개
-require test "$(grep -Fc 'Name=metric_type,Value=gauge' "$root_dir/scripts/apply-cloudwatch-observability.sh")" -eq 3
-require test "$(grep -Fc 'Name=metric_type,Value=counter' "$root_dir/scripts/apply-cloudwatch-observability.sh")" -eq 1
+# gauge 사전 확인 2곳 + gauge Alarm 2개, counter Alarm 1개.
+# Micrometer datadog flavor가 붙이는 statistic tag가 빠지면 Alarm이 데이터를 찾지 못한다(2026-12-02 운영 확인).
+apply_script="$root_dir/scripts/apply-cloudwatch-observability.sh"
+require test "$(grep -Fc 'Name=metric_type,Value=gauge Name=statistic,Value=value' "$apply_script")" -eq 4
+require test "$(grep -Fc 'Name=metric_type,Value=counter Name=statistic,Value=count' "$apply_script")" -eq 1
+require test "$(grep -Fc 'Name=metric_type' "$apply_script")" -eq 5
+# 두 gauge가 한 위젯 줄에 있으므로 줄 수가 아니라 등장 횟수를 센다.
+require test "$(grep -Fo '"metric_type","gauge","statistic","value"' "$dashboard" | wc -l)" -eq 2
+require test "$(grep -Fc '"metric_type","counter","statistic","count"' "$dashboard")" -eq 1
+# 사전 확인은 dimension 부분 일치가 아니라 개수까지 같은 시계열만 인정해야 한다.
+grep -Fq 'length(Dimensions) ==' "$apply_script"
 if grep -Fq 'jvm_memory_used' "$root_dir/scripts/apply-cloudwatch-observability.sh"; then
   echo 'apply script requires a metric that is no longer exported' >&2
   exit 1

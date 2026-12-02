@@ -51,7 +51,7 @@ CloudWatch의 `CWAgent`에서 다음 지표가 5분 이상 연속으로 들어�
 - Worker(`environment=prod`, `service=worker`): `lingko_evaluation_worker_heartbeat_age_seconds`, `lingko_evaluation_oldest_pending_age_seconds`
 - Worker, 최종 실패가 생겼을 때만: `lingko_evaluation_executions`(`outcome=terminal_failure`)
 
-Dashboard 적용 script는 Memory·Disk와 Worker heartbeat가 최근 3시간 내 실제로 수집됐는지 확인한 후에만 Dashboard와 Alarm을 생성합니다. Dashboard는 지표를 직접 지정하며, 볼 때마다 `GetMetricData` 비용이 드는 SEARCH 식을 쓰지 않습니다. Gauge·counter Alarm에는 Agent가 추가하는 `metric_type` dimension까지 포함합니다.
+Dashboard 적용 script는 Memory·Disk와 Worker heartbeat·oldest pending이 최근 3시간 내 Alarm과 **같은 dimension 조합**으로 수집됐는지 확인한 후에만 Dashboard와 Alarm을 생성합니다. `list-metrics`의 dimension 필터는 부분 일치라 dimension 개수까지 비교합니다. Dashboard는 지표를 직접 지정하며, 볼 때마다 `GetMetricData` 비용이 드는 SEARCH 식을 쓰지 않습니다. Gauge·counter Alarm에는 Agent가 추가하는 `metric_type`과 Micrometer datadog flavor가 추가하는 `statistic`(gauge는 `value`, counter는 `count`) dimension까지 포함합니다.
 
 배포 후 지표 수가 무료 한도 안인지 확인합니다. 결과는 5 이하여야 합니다.
 
