@@ -235,6 +235,35 @@ public final class TestSupportApi {
     }
 
     /**
+     * backend 가짜 평가(e2e 프로필)의 동작을 바꾼다. null인 항목은 그대로 둔다. 바꾼 테스트는 끝날 때 {@link #resetFakeEvaluation()}을 부른다.
+     *
+     * @param delayMs 평가기가 결과를 돌려주기 전 기다리는 시간
+     * @param failing true면 매 시도가 일시 장애로 실패해 재시도를 모두 소진하고 평가가 최종 실패한다(기회 복구)
+     * @param holdDownload true면 worker가 평가를 시작하기 전(음성 내려받기)에서 false가 될 때까지 멈춘다
+     * @param videoEnabled true면 입 모양이 바뀌는 음절에 재생 가능한 샘플 가이드 영상을 만든다
+     */
+    public static void setFakeEvaluation(Long delayMs, Boolean failing, Boolean holdDownload, Boolean videoEnabled) {
+        StringBuilder query = new StringBuilder();
+        appendParam(query, "delayMs", delayMs);
+        appendParam(query, "failing", failing);
+        appendParam(query, "holdDownload", holdDownload);
+        appendParam(query, "videoEnabled", videoEnabled);
+        send(HttpRequest.newBuilder(API_URL.resolve("/test-support/fake-evaluation" + query))
+                .PUT(HttpRequest.BodyPublishers.noBody()));
+    }
+
+    /** backend 가짜 평가를 기본값(2초 뒤 고정 점수, 실패·대기·영상 없음)으로 되돌린다. */
+    public static void resetFakeEvaluation() {
+        send(HttpRequest.newBuilder(API_URL.resolve("/test-support/fake-evaluation")).DELETE());
+    }
+
+    private static void appendParam(StringBuilder query, String name, Object value) {
+        if (value != null) {
+            query.append(query.isEmpty() ? '?' : '&').append(name).append('=').append(value);
+        }
+    }
+
+    /**
      * 고정 사용자의 연습 기록을 모두 지운다. 기록 화면 TC가 이전 실행이나 다른 TC가 남긴 기록에 흔들리지 않게 한다.
      * 평가 기회는 그대로다. backend에 {@code DELETE /test-support/evaluations}가 있어야 한다.
      */

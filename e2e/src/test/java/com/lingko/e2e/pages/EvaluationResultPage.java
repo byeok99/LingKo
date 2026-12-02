@@ -31,6 +31,18 @@ public class EvaluationResultPage {
     private static final Pattern SCORE_CARD = Pattern.compile("^(\\d+)\\nAccuracy (\\d+)\\nFluency (\\d+)\\nFull sentence (\\d+)");
     // 단어 버튼 label: "단어, score 82. Show syllables." 또는 "단어, score unavailable. ..."
     private static final Pattern WORD_BUTTON = Pattern.compile("^(.+), score (\\d+|unavailable)\\. Show syllables\\.$");
+    // 대기 화면 왼쪽 위 버튼(evaluation_progress_panel.dart tooltip). 평가는 계속되고 홈 탭으로 나간다
+    private static final String KEEP_PRACTISING = "Keep practising";
+    // 평가가 최종 실패했을 때 대기 화면이 바꿔 보여 주는 제목·안내와 두 버튼. 제목·안내는 진행 단계 목록과 한 요소로 합쳐져
+    // ("Evaluation stopped\nWe could not complete ...\nThe evaluation did not finish. ...") 부분 일치로 찾는다
+    private static final String FAILURE_TITLE = "We could not complete the evaluation";
+    private static final String FAILURE_MESSAGE =
+            "The evaluation did not finish. Retry with the saved recording when available.";
+    // 일시 장애 실패는 같은 녹음 재시도만 준다. 'Record again'은 녹음 형식 오류(INVALID_AUDIO)일 때만 보인다(evaluation_progress_panel.dart)
+    private static final String RETRY_RECORDING = "Retry with this recording";
+    // 결과 화면 오른쪽 위 저장 버튼 tooltip(result_screen.dart). 저장 전·후로 글자가 바뀐다
+    private static final String SAVE = "Save this sentence";
+    private static final String SAVED = "Saved";
     // 평가 대기·결과 전환은 서버 worker 처리 시간에 달려 있어 화면 대기보다 넉넉히 기다린다
     private static final Duration EVALUATION_TIMEOUT = Duration.ofSeconds(60);
 
@@ -49,6 +61,74 @@ public class EvaluationResultPage {
         } catch (TimeoutException notShown) {
             return false;
         }
+    }
+
+    /** 지금 평가 대기 화면('Scoring')인지. 기다리지 않는다. */
+    public boolean isWaiting() {
+        return !driver.findElements(Ui.text(WAITING_TITLE)).isEmpty();
+    }
+
+    /** 대기 화면의 'Keep practising'을 눌러 평가를 둔 채 홈 탭으로 나간다. */
+    public HomePage keepPractising() {
+        new WebDriverWait(driver, Duration.ofSeconds(10))
+                .until(ExpectedConditions.elementToBeClickable(Ui.text(KEEP_PRACTISING)))
+                .click();
+        return new HomePage(driver).waitUntilLoaded();
+    }
+
+    /** 평가가 최종 실패해 실패 안내가 보일 때까지 기다린다. 서버 재시도까지 끝나야 하므로 결과 대기와 같은 시간을 준다. */
+    public EvaluationResultPage waitUntilFailure() {
+        new WebDriverWait(driver, EVALUATION_TIMEOUT)
+                .until(ExpectedConditions.presenceOfElementLocated(Ui.textContaining(driver, FAILURE_TITLE)));
+        return this;
+    }
+
+    /** 실패 안내 문구가 보이는지. */
+    public boolean showsFailureMessage() {
+        return !driver.findElements(Ui.textContaining(driver, FAILURE_MESSAGE)).isEmpty();
+    }
+
+    /** 실패 화면에 같은 녹음으로 다시 평가하는 버튼('Retry with this recording')이 보이는지. */
+    public boolean showsRetryWithRecording() {
+        return !driver.findElements(Ui.text(RETRY_RECORDING)).isEmpty();
+    }
+
+    /** 결과 화면에 결과 제목이 보이는지. 실패 뒤 결과로 넘어가지 않았음을 확인할 때 쓴다. */
+    public boolean showsResult() {
+        return !driver.findElements(Ui.text(RESULT_TITLE)).isEmpty();
+    }
+
+    /** 결과 화면의 저장 버튼이 저장 상태('Saved')인지. 버튼이 아직 없으면 저장 여부를 읽을 때까지 기다린다. */
+    public boolean isSaved() {
+        // WebDriverWait는 false를 "아직"으로 보므로 저장 여부 대신 찾은 버튼 글자를 기다린다
+        String label = new WebDriverWait(driver, Duration.ofSeconds(10)).until(d -> {
+            if (!d.findElements(Ui.text(SAVED)).isEmpty()) {
+                return SAVED;
+            }
+            return d.findElements(Ui.text(SAVE)).isEmpty() ? null : SAVE;
+        });
+        return SAVED.equals(label);
+    }
+
+    /** 저장 버튼을 눌러 저장·해제를 바꾸고, 버튼 글자가 바뀐 상태를 돌려준다. */
+    public boolean toggleSaved() {
+        boolean before = isSaved();
+        driver.findElement(Ui.text(before ? SAVED : SAVE)).click();
+        new WebDriverWait(driver, Duration.ofSeconds(10))
+                .until(ExpectedConditions.presenceOfElementLocated(Ui.text(before ? SAVE : SAVED)));
+        return !before;
+    }
+
+    /**
+     * 어절 행을 눌러 그 어절의 음절 가이드 시트를 연다. 열린 음절은 {@link GuideSheetPage#syllable()}로 확인한다.
+     *
+     * <p>음절 칩은 선택된 어절 행 안에 그려지지만 행이 접근성 하위 요소를 막아(excludeSemantics) 칩을 이름으로 찾을 수 없다
+     * (Notion Defect로 기록한 접근성 결함). 처음 선택된 행(점수가 가장 낮은 어절, 같으면 첫 어절)은 이미 칩이 펼쳐져 있어,
+     * 행 가운데를 누르면 그 자리의 음절 칩이 눌린다. 그래서 어느 음절이 열릴지는 화면 배치에 달려 있다.</p>
+     */
+    public GuideSheetPage openGuide(String word) {
+        Ui.scrollIntoView(driver, Ui.textStartingWith(driver, word + ", score"), Ui.Scroll.TOWARD_BOTTOM).click();
+        return new GuideSheetPage(driver).waitUntilOpen();
     }
 
     /** 평가가 끝나 결과 화면의 점수 카드가 보일 때까지 기다린다. 시간 안에 안 되면(평가 실패 등) 실패한다. */

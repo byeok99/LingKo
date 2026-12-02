@@ -29,6 +29,14 @@ public final class BottomTabs {
         return new ReviewPage(driver);
     }
 
+    /** 연습 탭. 평가 중이거나 끝난 결과가 있으면 그 화면이 다시 보이므로, 도착 확인은 돌려받은 Page가 상황에 맞게 한다. */
+    public static EvaluationResultPage openPractice(AppiumDriver driver) {
+        new WebDriverWait(driver, Duration.ofSeconds(10))
+                .until(ExpectedConditions.elementToBeClickable(Ui.bottomTab(driver, "Practice")))
+                .click();
+        return new EvaluationResultPage(driver);
+    }
+
     public static ProfilePage openProfile(AppiumDriver driver) {
         driver.findElement(Ui.bottomTab(driver, "Profile")).click();
         return new ProfilePage(driver).waitUntilLoaded();
