@@ -45,7 +45,8 @@ assert collected["statsd"] == {
 
 disk = collected["disk"]
 assert disk["resources"] == ["/"]
-assert disk["measurement"] == ["used_percent", "inodes_free", "inodes_total"]
+# custom metric 무료 한도(10개) 안에 두기 위해 Alarm이 쓰는 used_percent만 수집한다.
+assert disk["measurement"] == ["used_percent"]
 assert disk["drop_device"] is True
 assert set(disk["ignore_file_system_types"]) == {
     "sysfs", "devtmpfs", "tmpfs", "overlay", "squashfs"

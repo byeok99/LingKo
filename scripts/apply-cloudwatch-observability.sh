@@ -49,16 +49,17 @@ require_metric() {
   local metric_name=$2
   shift 2
   local count
+  # list-metrics의 dimension 필터는 부분 일치라, dimension 수까지 같아야 Alarm이 조회할 시계열과 동일하다.
   count=$(aws cloudwatch list-metrics \
     --region "$region" \
     --namespace "$namespace" \
     --metric-name "$metric_name" \
     --dimensions "$@" \
     --recently-active PT3H \
-    --query 'length(Metrics)' \
+    --query "length(Metrics[?length(Dimensions) == \`$#\`])" \
     --output text)
   [[ $count -gt 0 ]] || {
-    echo "Required metric is not active: $namespace/$metric_name" >&2
+    echo "Required metric is not active with exactly these dimensions: $namespace/$metric_name $*" >&2
     exit 1
   }
 }
@@ -67,14 +68,14 @@ require_metric() {
 require_metric CWAgent mem_used_percent Name=InstanceId,Value="$instance_id"
 require_metric CWAgent disk_used_percent \
   Name=InstanceId,Value="$instance_id" Name=path,Value=/ Name=fstype,Value=ext4
-for service in api worker; do
-  require_metric CWAgent jvm_memory_used \
-    Name=InstanceId,Value="$instance_id" Name=environment,Value=prod \
-    Name=service,Value="$service" Name=metric_type,Value=gauge
-done
+# API는 StatsD를 보내지 않고 worker도 Alarm 지표만 보낸다(custom metric 무료 한도). heartbeat로 StatsD 경로를 확인한다.
+# Micrometer datadog flavor는 gauge에 statistic=value, counter에 statistic=count tag를 붙인다.
 require_metric CWAgent lingko_evaluation_worker_heartbeat_age_seconds \
   Name=InstanceId,Value="$instance_id" Name=environment,Value=prod \
-  Name=service,Value=worker Name=metric_type,Value=gauge
+  Name=service,Value=worker Name=metric_type,Value=gauge Name=statistic,Value=value
+require_metric CWAgent lingko_evaluation_oldest_pending_age_seconds \
+  Name=InstanceId,Value="$instance_id" Name=environment,Value=prod \
+  Name=service,Value=worker Name=metric_type,Value=gauge Name=statistic,Value=value
 
 sed -e "s/__REGION__/$region/g" -e "s/__INSTANCE_ID__/$instance_id/g" "$template" > "$dashboard"
 aws cloudwatch put-dashboard --region "$region" --dashboard-name LingKo-Prod --dashboard-body "file://$dashboard"
@@ -106,19 +107,19 @@ put_alarm --alarm-name lingko-prod-ec2-status-critical --namespace AWS/EC2 --met
 put_alarm --alarm-name lingko-prod-worker-heartbeat-critical --namespace CWAgent \
   --metric-name lingko_evaluation_worker_heartbeat_age_seconds \
   --dimensions Name=InstanceId,Value="$instance_id" Name=environment,Value=prod Name=service,Value=worker \
-  Name=metric_type,Value=gauge \
+  Name=metric_type,Value=gauge Name=statistic,Value=value \
   --statistic Maximum --period 60 --evaluation-periods 3 --datapoints-to-alarm 3 --threshold 900 \
   --comparison-operator GreaterThanOrEqualToThreshold --treat-missing-data breaching
 put_alarm --alarm-name lingko-prod-evaluation-backlog-warning --namespace CWAgent \
   --metric-name lingko_evaluation_oldest_pending_age_seconds \
   --dimensions Name=InstanceId,Value="$instance_id" Name=environment,Value=prod Name=service,Value=worker \
-  Name=metric_type,Value=gauge \
+  Name=metric_type,Value=gauge Name=statistic,Value=value \
   --statistic Maximum --period 60 --evaluation-periods 3 --datapoints-to-alarm 2 --threshold 900 \
   --comparison-operator GreaterThanOrEqualToThreshold --treat-missing-data missing
 put_alarm --alarm-name lingko-prod-evaluation-terminal-failure-warning --namespace CWAgent \
   --metric-name lingko_evaluation_executions \
   --dimensions Name=InstanceId,Value="$instance_id" Name=environment,Value=prod Name=service,Value=worker \
-  Name=metric_type,Value=counter Name=outcome,Value=terminal_failure \
+  Name=metric_type,Value=counter Name=statistic,Value=count Name=outcome,Value=terminal_failure \
   --statistic Sum --period 300 --evaluation-periods 1 --datapoints-to-alarm 1 --threshold 1 \
   --comparison-operator GreaterThanOrEqualToThreshold --treat-missing-data notBreaching
 

@@ -1,11 +1,8 @@
 services:
   backend:
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     environment:
-      MANAGEMENT_STATSD_METRICS_EXPORT_ENABLED: "true"
-      MANAGEMENT_STATSD_METRICS_EXPORT_HOST: host.docker.internal
-      MANAGEMENT_STATSD_METRICS_EXPORT_PORT: "8125"
+      # API는 CloudWatch Alarm이 쓰는 지표가 없어 StatsD를 보내지 않는다(custom metric 무료 한도 10개).
+      # 응답시간·5xx는 awslogs로 가는 요청 로그를 Logs Insights로 조회한다.
       METRICS_ENVIRONMENT: prod
       METRICS_SERVICE: api
       # EC2 SDK는 Instance Profile을 IMDSv2로만 조회해 IMDSv1 fallback을 허용하지 않는다.
