@@ -1213,6 +1213,9 @@ class _LingKoShellState extends State<LingKoShell> {
           );
         });
         unawaited(HapticFeedback.heavyImpact());
+        // 작업 생성 때 서버가 예약한 기회는 최종 실패 시 서버가 복구한다. 생성 직후 받아 둔 차감 값이 Home에 남지 않도록
+        // 서버 값을 다시 받는다. 실패 안내를 늦추지 않게 기다리지 않고, 조회 실패는 loadPracticeQuota가 Home 안내로 처리한다.
+        unawaited(loadPracticeQuota());
       }
       rethrow;
     }
