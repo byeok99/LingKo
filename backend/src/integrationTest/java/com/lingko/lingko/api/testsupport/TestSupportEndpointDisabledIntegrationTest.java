@@ -8,6 +8,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -53,6 +54,15 @@ class TestSupportEndpointDisabledIntegrationTest {
     void uploadEndpointDoesNotExistWithoutE2eProfile() throws Exception {
         mockMvc.perform(put("/test-support/uploads").param("key", "evaluation-audio/1/x.wav")
                         .contentType("audio/wav").content(new byte[64]))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("e2e 프로필이 없으면 가짜 평가 제어·샘플 영상 경로도 404다")
+    void fakeEvaluationEndpointsDoNotExistWithoutE2eProfile() throws Exception {
+        mockMvc.perform(put("/test-support/fake-evaluation").param("failing", "true"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/test-support/guide-video.mp4"))
                 .andExpect(status().isNotFound());
     }
 }

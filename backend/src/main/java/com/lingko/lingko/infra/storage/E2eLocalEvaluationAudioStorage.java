@@ -2,6 +2,7 @@ package com.lingko.lingko.infra.storage;
 
 import com.lingko.lingko.core.config.EvaluationJobSettings;
 import com.lingko.lingko.core.domain.evaluation.service.EvaluationAudioStorage;
+import com.lingko.lingko.infra.pronunciation.E2eFakeEvaluationControl;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -47,15 +48,18 @@ public class E2eLocalEvaluationAudioStorage implements EvaluationAudioStorage {
     private final Path root;
     private final EvaluationJobSettings settings;
     private final Clock clock;
+    private final E2eFakeEvaluationControl control;
 
     public E2eLocalEvaluationAudioStorage(
             @Value("${e2e.audio-dir:${java.io.tmpdir}/lingko-e2e-audio}") String audioDir,
             EvaluationJobSettings settings,
-            Clock clock
+            Clock clock,
+            E2eFakeEvaluationControl control
     ) {
         this.root = Path.of(audioDir).toAbsolutePath().normalize();
         this.settings = settings;
         this.clock = clock;
+        this.control = control;
     }
 
     @Override
@@ -114,6 +118,9 @@ public class E2eLocalEvaluationAudioStorage implements EvaluationAudioStorage {
 
     @Override
     public Path download(String objectKey) {
+        // 제어에서 다운로드 대기를 켜면 평가를 시작하기 전 상태로 붙잡아 둔다. worker는 다운로드 직후 AI 동의를 다시
+        // 확인하므로, 이 사이에 동의를 철회하는 TC가 "평가 전 철회 → 중단·기회 복구" 경로를 운영 코드 그대로 탄다
+        control.awaitDownloadRelease();
         // worker는 평가 뒤 받은 파일을 deleteLocal로 지우므로, 원본이 아니라 임시 복사본을 넘긴다
         Path tempFile = null;
         try {
