@@ -37,9 +37,21 @@ CI 성공은 운영 배포를 의미하지 않습니다. 현재 workflow는 검�
 
 빌드가 끝나면 image 안의 Spring Boot JAR, Java와 FFmpeg 실행 가능 여부를 확인합니다. 이 검증은 컨테이너 기동, MySQL 연결, 운영 Secret, Registry 업로드와 EC2 배포를 포함하지 않습니다. `Docker build`는 `develop` ruleset의 required status check입니다.
 
+## E2E smoke CI
+
+`.github/workflows/e2e-smoke.yml`(job 이름 `E2E smoke`)은 `develop`으로 가는 모든 PR과 `develop` push에서 핵심 흐름 스모크(`EvaluationSmokeTest`, `@Tag("smoke")`)를 돌립니다. 흐름은 홈 → 추천 문장 선택 → 녹음 → 제출 → 평가 대기(`Scoring`) → 결과 점수 → 평가 기회 1회 차감(화면·서버) → 기록 탭 새 기록입니다.
+
+- GitHub 호스팅 macOS runner(`macos-15`)에서 MySQL 8.0(Homebrew), Backend(`local,e2e`, `bootJar`), iOS 시뮬레이터, E2E 앱 빌드, Appium을 차례로 띄우고 `cd e2e && ./gradlew smokeTest`를 실행합니다. 첫 세션에서 WebDriverAgent를 빌드하므로 `-Dappium.wdaLaunchTimeoutMs=600000`을 줍니다.
+- 외부 서비스 없이 돌도록 Backend는 e2e 프로필 가짜 구현(로컬 음성 저장소·고정 점수 평가기·영상 없음, 「E2E 테스트 세션」 절)을, 앱은 E2E 빌드의 가짜 녹음기(`lib/e2e/fake_audio_recorder_service.dart`, 코드로 만든 16kHz mono WAV)를 씁니다. 그래서 화면·API·서버 상태 전이는 운영 코드 그대로 검증하고, 마이크·Azure·S3·Replicate 연동 자체는 검증하지 않습니다.
+- 필수 체크이므로 경로 필터를 두지 않습니다. 실패하면 Backend·Appium 로그와 테스트 리포트가 `e2e-smoke-logs` artifact로 7일간 남습니다.
+- 느린 runner 대응: 3코어 macOS runner에서 시뮬레이터·debug 앱·WebDriverAgent가 CPU를 나눠 쓰면, 평소 0.1초 안팎인 API가 앱 시작 직후 서버 안에서만 12초까지 걸립니다. 앱 기본 API timeout(8초)을 넘기면 동의 확인 실패로 fail-closed 동의 화면에 머물거나 홈 추천 문장 실패 카드가 떠 스모크가 실패했습니다. 그래서 CI의 E2E 앱 빌드만 `--dart-define=LINGKO_API_TIMEOUT_SECONDS=30`으로 timeout을 늘립니다(운영·일반 빌드는 8초 그대로, `defaultApiTimeout`). 그래도 홈 추천 문장 실패 카드가 뜨면 `HomePage.waitUntilLoaded()`가 사용자처럼 `Retry`를 최대 2번 누르고 그 사실을 테스트 출력에 남깁니다. 서버가 실제로 실패하면 다시 눌러도 실패하므로 회귀는 드러나지만, "응답이 8초를 넘는" 성능 회귀는 스모크로 잡지 않습니다.
+- 실패 증거: 테스트가 실패하면 그 순간의 스크린샷과 화면 구조(page source)를 `e2e/build/failure-artifacts/`에 남기고 artifact에 포함합니다(`BaseTest`).
+- 실패 시 Notion 버그 리포트: `develop`에 병합된 뒤(push·수동 실행) 스모크 테스트 단계가 실패하면 `scripts/e2e_failure_to_notion.py`가 Notion QA `Defect` DB에 1건을 올립니다(Status `Open`, 발견 경로 `자동화 실행`, 재현 단계·기대/실제 결과·환경, Evidence는 실행 링크). PR 실패는 작성자가 병합 전에 고치는 작업 중 상태라 올리지 않고(PR 화면의 체크 결과로 충분), 준비 단계 실패도 올리지 않습니다. 같은 커밋의 재실행은 처리 중 Defect가 있으면 새로 만들지 않습니다. 원인은 비워 두므로 분석 결과 CI 환경 문제·flaky면 `Rejected`로 바꿉니다. 저장소 secret `NOTION_TOKEN`이 필요하며, 없으면 경고만 남기고 건너뜁니다. 리포트 단계 실패는 CI 결과를 바꾸지 않습니다. 회귀 확인: `./scripts/tests/e2e-failure-to-notion-test.sh`
+- 로컬에서 같은 검사: `cd e2e && ./gradlew smokeTest`(Backend는 API 프로세스에 worker를 켠 `local,e2e`, 앱은 E2E 빌드).
+
 ## develop 병합 보호
 
-`protect-develop` ruleset은 `develop` 변경에 Pull Request를 요구하고 `Backend test`, `Flutter test`, `Docker build`가 모두 성공해야 병합을 허용합니다. 세 이름은 GitHub required status check가 workflow가 아닌 job 이름을 사용한다는 계약에 맞춰 고유하게 유지합니다.
+`protect-develop` ruleset은 `develop` 변경에 Pull Request를 요구하고 `Backend test`, `Flutter test`, `Docker build`, `E2E smoke`가 모두 성공해야 병합을 허용합니다. 네 이름은 GitHub required status check가 workflow가 아닌 job 이름을 사용한다는 계약에 맞춰 고유하게 유지합니다.
 
 필수 check는 최신 `develop` 기준으로 다시 검증하며 GitHub Actions가 생성한 결과만 인정합니다. ruleset에는 bypass 사용자를 두지 않고 branch 삭제와 force push를 차단합니다. 개인 프로젝트이므로 다른 사용자의 승인은 요구하지 않지만, 작성자 자신도 PR과 CI 검증은 우회할 수 없습니다. 병합 이후 수동으로 실행하는 `Backend CD`는 required check에 포함하지 않습니다.
 
@@ -131,11 +143,10 @@ Worker 작업은 `/lingko/prod/worker`에서 `jobId=<작업 ID>`로 같은 방�
 
 ## CloudWatch Agent OS 지표
 
-운영 EC2는 Instance Profile `LingKoEc2SsmRole`의 임시 자격 증명으로 CloudWatch에 지표를 전송합니다. 장기 AWS Access Key를 Agent 설정에 저장하지 않습니다. 저장소의 `backend/aws/cloudwatch-agent.json`은 60초 간격으로 `CWAgent` namespace에 OS 지표와 Spring StatsD allowlist 지표를 전송합니다.
+운영 EC2는 Instance Profile `LingKoEc2SsmRole`의 임시 자격 증명으로 CloudWatch에 지표를 전송합니다. 장기 AWS Access Key를 Agent 설정에 저장하지 않습니다. 저장소의 `backend/aws/cloudwatch-agent.json`은 60초 간격으로 `CWAgent` namespace에 OS 지표와 Worker의 StatsD allowlist 지표를 전송합니다. custom metric 무료 한도(10개) 안에 두기 위해 OS 지표는 Alarm이 쓰는 두 개만 수집합니다.
 
 - `mem_used_percent`
 - 루트(`/`)의 `disk_used_percent`
-- 루트(`/`)의 `disk_inodes_free`, `disk_inodes_total`
 
 모든 지표에는 `InstanceId`를 붙이고 `drop_device`로 재부팅 시 달라질 수 있는 device dimension을 제거합니다. Docker overlay와 메모리 filesystem은 수집하지 않습니다. Spring 지표에는 `environment`, `service`와 bounded outcome/provider tag만 추가합니다. 세부 지표·Alarm·비용·디스크 대응은 [운영 모니터링·장애 대응](../operations/monitoring-and-incident-response.md)을 참고합니다.
 
@@ -164,7 +175,7 @@ sudo systemctl is-enabled amazon-cloudwatch-agent.service
 sudo journalctl -u amazon-cloudwatch-agent --since '10 minutes ago' --no-pager
 ```
 
-CloudWatch Console의 `Metrics` → `CWAgent`에서 현재 `InstanceId`의 OS 지표와 `service=api|worker` 애플리케이션 지표가 5분 이상 연속 수집되는지 확인합니다. 중단해야 하면 먼저 Agent를 멈추고, 다시 적용할 때 동일 설치 스크립트를 실행합니다.
+CloudWatch Console의 `Metrics` → `CWAgent`에서 현재 `InstanceId`의 OS 지표와 `service=worker` 애플리케이션 지표가 5분 이상 연속 수집되는지 확인합니다. 중단해야 하면 먼저 Agent를 멈추고, 다시 적용할 때 동일 설치 스크립트를 실행합니다.
 
 ```bash
 sudo /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a stop
@@ -193,13 +204,23 @@ E2E 테스트는 소셜 로그인 화면 대신 `e2e` 프로필 전용 `POST /te
   - `sentenceId`가 있으면 추천 문장 기록, 없으면 `text`의 자유 문장 기록입니다. `standardPronunciation`이 `null`이면 현재 규칙으로 계산하고, 값을 주면 과거 snapshot처럼 그대로 저장합니다.
   - `wordScores`는 표준 발음을 공백으로 나눈 어절마다의 점수이며 개수가 같아야 합니다(다르면 400). 하나라도 `null`이면 단어 점수를 신뢰할 수 없는 결과로 저장되어 화면에 '—'로 보입니다.
   - 기존 기록은 지우지 않으므로 정확한 상태가 필요하면 먼저 `DELETE`를 호출하세요. 세션을 발급한 적이 없으면 409입니다.
+
+`e2e` 프로필은 평가 흐름 전체(업로드 → 작업 생성 → worker 평가 → 결과 → 기회 차감 → 기록)를 외부 서비스 없이 돌리도록 외부 연동을 가짜 구현으로 바꿉니다(`@Primary`). 실제 S3·Azure·Replicate 연동은 검증하지 않습니다.
+
+| 운영 | e2e 프로필 | 동작 |
+|---|---|---|
+| S3 (`S3EvaluationAudioStorage`) | `E2eLocalEvaluationAudioStorage` | 업로드 티켓의 `uploadUrl`이 `PUT /test-support/uploads?key=...`(인증 없음)를 가리키고, 음성을 `e2e.audio-dir`(기본 `${java.io.tmpdir}/lingko-e2e-audio`)에 둡니다. WAV·크기·사용자 prefix 검증은 운영과 같습니다. |
+| Azure (`AzureSpeechEvaluator`) | `E2eFixedSpeechEvaluator` | `e2e.fake-evaluation.delay-ms`(기본 2000ms) 뒤 종합 85·Accuracy 84·Fluency 80·Completeness 90, 표준 발음 어절마다 82점을 돌려줍니다. 평가 전 WAV header 검증은 그대로 거칩니다. |
+| Replicate (`FrameInterpolationVideoGenerator`) | `E2eNoVideoGenerator` | 영상을 만들지 않고 정적 첫 프레임으로 강등합니다. |
+
+음성 파일이 Backend 프로세스 디스크에만 있으므로 **평가 worker도 같은 프로세스에서 돌아야 합니다.** `bootRun`은 기본값(`evaluation.worker.enabled=true`)으로 충분하고, docker compose로 띄울 때는 API 컨테이너에 worker를 켭니다(`EVALUATION_API_WORKER_ENABLED=true`).
 - 로컬 Backend에서만 `SPRING_PROFILES_ACTIVE=e2e`로 켭니다. 인증 없이 세션을 발급하고 상태를 바꾸므로 운영에는 절대 설정하지 않습니다. 프로필이 없으면 test-support 경로가 모두 404임을 `TestSupportEndpointDisabledIntegrationTest`가 보장합니다.
 
 ### Appium E2E 테스트
 
-루트 `e2e/`는 Backend와 의존성을 섞지 않는 독립 Gradle 프로젝트입니다. 시뮬레이터와 Appium 서버가 필요하므로 CI에서 실행하지 않고 로컬에서 수동으로 실행합니다.
+루트 `e2e/`는 Backend와 의존성을 섞지 않는 독립 Gradle 프로젝트입니다. 전체 E2E는 시뮬레이터와 Appium 서버가 필요해 로컬에서 수동으로 실행하고, 핵심 흐름 스모크(`./gradlew smokeTest`)만 CI에서 매 PR 실행합니다(「E2E smoke CI」 절). E2E 앱 빌드는 마이크 대신 가짜 녹음기를 쓰지만 마이크 권한 확인은 실제 OS 권한을 따릅니다.
 
-1. Backend를 `e2e` 프로필로 실행합니다(`SPRING_PROFILES_ACTIVE=local,e2e`).
+1. Backend를 `e2e` 프로필로 실행합니다(`SPRING_PROFILES_ACTIVE=local,e2e`). docker compose로 띄울 때는 평가 worker를 API 컨테이너에서 켭니다: `EVALUATION_API_WORKER_ENABLED=true docker compose up -d --build backend`
 2. 앱을 E2E entry point로 실행합니다: `cd app && LINGKO_FLUTTER_TARGET=lib/main_e2e.dart LINGKO_API_BASE_URL=http://127.0.0.1:8080 ./scripts/run-local.sh ios`
 3. Appium 서버를 실행합니다: `appium`
 4. 테스트를 실행합니다: `cd e2e && ./gradlew test`

@@ -60,12 +60,25 @@ typedef PatchJsonTransport =
       Map<String, String> headers,
     );
 
+const int _apiTimeoutSecondsOverride = int.fromEnvironment(
+  'LINGKO_API_TIMEOUT_SECONDS',
+);
+
+/// 일반 API 요청(업로드 제외)의 기본 timeout. 운영·일반 개발 빌드는 8초다.
+///
+/// E2E CI 빌드만 `--dart-define=LINGKO_API_TIMEOUT_SECONDS=30`으로 늘린다. 3코어 macOS runner에서
+/// 시뮬레이터·debug 앱·WebDriverAgent가 CPU를 나눠 쓰면 평소 0.1초인 응답이 서버 안에서만 12초까지 걸려,
+/// 앱이 동의 확인 실패로 fail-closed 동의 화면에 머물렀다. 값이 없거나 0 이하이면 8초를 쓴다.
+const Duration defaultApiTimeout = Duration(
+  seconds: _apiTimeoutSecondsOverride > 0 ? _apiTimeoutSecondsOverride : 8,
+);
+
 /// Api Client 백엔드 요청·응답 매핑을 구현한다.
 /// 전송 실패와 JSON 형식 오류를 API 경계에서 정규화해 UI에는 형식이 지정된 결과만 전달한다.
 class ApiClient {
   ApiClient({
     String? baseUrl,
-    this.timeout = const Duration(seconds: 8),
+    this.timeout = defaultApiTimeout,
     this.uploadTimeout = const Duration(seconds: 60),
     GetJsonTransport? getJsonTransport,
     PostJsonTransport? postJsonTransport,

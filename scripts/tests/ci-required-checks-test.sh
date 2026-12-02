@@ -36,5 +36,6 @@ assert_check() {
 assert_check backend-ci.yml backend-test "Backend test"
 assert_check flutter-ci.yml flutter-test "Flutter test"
 assert_check docker-ci.yml docker-build "Docker build"
+assert_check e2e-smoke.yml e2e-smoke "E2E smoke"
 
 echo "PASS: ci-required-checks"

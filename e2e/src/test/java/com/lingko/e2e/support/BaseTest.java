@@ -4,9 +4,18 @@ import io.appium.java_client.AppiumDriver;
 import io.appium.java_client.InteractsWithApps;
 import io.appium.java_client.ios.IOSDriver;
 import io.appium.java_client.ios.options.XCUITestOptions;
+import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.openqa.selenium.OutputType;
+import org.openqa.selenium.WebDriverException;
 
 /**
  * 테스트마다 시뮬레이터에 설치된 E2E 앱으로 Appium 세션을 열고 닫는다.
@@ -24,6 +33,13 @@ public abstract class BaseTest {
     private static final String APPIUM_URL = System.getProperty("appium.url", "http://127.0.0.1:4723");
     private static final String DEVICE_NAME = System.getProperty("ios.device", "iPhone 15 LingKo");
     private static final String PLATFORM_VERSION = System.getProperty("ios.version", "18.3");
+    // WebDriverAgent를 시뮬레이터에 처음 설치·실행하는 데 기다릴 시간. 로컬은 이미 설치돼 있어 기본값이면 되지만,
+    // CI는 매번 새 시뮬레이터에 WebDriverAgent를 빌드하므로 몇 분이 걸려 -Dappium.wdaLaunchTimeoutMs로 늘린다
+    private static final Duration WDA_LAUNCH_TIMEOUT =
+            Duration.ofMillis(Long.getLong("appium.wdaLaunchTimeoutMs", 60_000));
+    // CI처럼 Simulator 창이 없는 환경에서 true로 준다. false면 Appium이 창을 띄우려고 이미 부팅된 시뮬레이터를
+    // 재시작하는데, CI runner에서는 재부팅이 120초 안에 끝나지 않아 세션 생성이 실패했다
+    private static final boolean HEADLESS = Boolean.getBoolean("appium.headless");
     // Simulator가 같은 앱의 권한을 바꿀 때도 쓴다
     static final String BUNDLE_ID = "com.byeok.lingko";
 
@@ -48,6 +64,30 @@ public abstract class BaseTest {
         apps.activateApp(BUNDLE_ID);
     }
 
+    // 실패 증거(스크린샷·화면 구조)를 둘 곳. CI는 실패 시 이 폴더를 artifact로 올리고 Notion Defect의 Evidence 링크로 찾아간다
+    private static final Path FAILURE_DIR = Path.of(System.getProperty("lingko.failureDir", "build/failure-artifacts"));
+
+    /**
+     * 테스트가 실패하면 세션을 닫기 전에 그 순간의 화면을 남긴다. {@code @AfterEach}보다 먼저 도는 콜백이라 세션이 살아 있다.
+     * 앱을 아직 띄우지 않았거나(driver null) 세션이 이미 끊겼으면 남길 화면이 없으므로 조용히 건너뛰고,
+     * 원래 실패가 결과로 남도록 여기서 생긴 오류는 테스트 결과에 섞지 않는다.
+     */
+    @RegisterExtension
+    final AfterTestExecutionCallback captureOnFailure = context -> {
+        if (context.getExecutionException().isEmpty() || driver == null) {
+            return;
+        }
+        String name = (context.getRequiredTestClass().getSimpleName() + "-" + context.getRequiredTestMethod().getName())
+                .replaceAll("[^A-Za-z0-9._-]", "_");
+        try {
+            Files.createDirectories(FAILURE_DIR);
+            Files.write(FAILURE_DIR.resolve(name + ".png"), driver.getScreenshotAs(OutputType.BYTES));
+            Files.writeString(FAILURE_DIR.resolve(name + ".xml"), driver.getPageSource(), StandardCharsets.UTF_8);
+        } catch (IOException | WebDriverException e) {
+            System.err.println("실패 화면을 남기지 못했다: " + e.getMessage());
+        }
+    };
+
     @AfterEach
     void closeSession() {
         if (driver != null) {
@@ -64,7 +104,9 @@ public abstract class BaseTest {
                 .setNoReset(true)
                 // noReset이면 기본값이 false라 앞 테스트가 끝낸 화면을 그대로 이어받는다. 테스트가 서버 상태를 바꾼 뒤
                 // 화면이 그 값을 다시 읽고 항상 홈에서 시작하도록 세션마다 앱을 새로 실행한다(앱 데이터는 noReset으로 유지)
-                .setForceAppLaunch(true);
+                .setForceAppLaunch(true)
+                .setWdaLaunchTimeout(WDA_LAUNCH_TIMEOUT)
+                .setIsHeadless(HEADLESS);
         try {
             return new IOSDriver(new URL(APPIUM_URL), options);
         } catch (MalformedURLException e) {
