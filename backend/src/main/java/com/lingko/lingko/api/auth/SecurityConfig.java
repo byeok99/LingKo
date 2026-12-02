@@ -20,6 +20,10 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * 빠뜨리면 인증 없이 열렸다. 이제 아래 공개 목록에 없는 경로는 Bearer 인증 없이 401이 된다.
  * 새 공개 endpoint를 추가할 때만 이 목록을 고친다.</p>
  *
+ * <p>보호 endpoint controller는 {@code @AuthenticationPrincipal Long userId}로 사용자를 받고 null 검사를 하지 않는다.
+ * 이 chain이 인증된 요청만 통과시키는 것이 그 전제이므로, 사용자 ID를 받는 handler를 공개 목록에 넣으면 안 된다
+ * ({@code SecurityFilterChainIntegrationTest}가 검사).</p>
+ *
  * <p>모바일 앱 전용 Bearer API라 cookie 세션·CSRF·form login·HTTP Basic은 쓰지 않는다. 401 본문은
  * entry point가 {@link AuthException}을 GlobalExceptionHandler로 넘겨, controller에서 인증 실패가 났을 때와
  * 같은 {@code AUTHENTICATION_FAILED} ErrorResponse(request id 포함)로 응답한다.</p>

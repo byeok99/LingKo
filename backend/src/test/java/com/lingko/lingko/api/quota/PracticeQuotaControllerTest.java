@@ -77,9 +77,7 @@ class PracticeQuotaControllerTest {
     @Test
     @DisplayName("quota 조회는 Authorization bearer token이 필요하다")
     void authorizationHeaderIsRequired() throws Exception {
-        // Given
-        when(activeSessionAuthenticator.authenticateBearer(null))
-                .thenThrow(new AuthException("Missing bearer token"));
+        // Given: Authorization header 없음. filter가 익명으로 두고 entry point가 401로 응답한다
 
         // When & Then
         mockMvc.perform(get("/api/quota/today"))
