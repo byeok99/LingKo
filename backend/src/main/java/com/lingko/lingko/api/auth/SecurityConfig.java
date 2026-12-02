@@ -3,6 +3,7 @@ package com.lingko.lingko.api.auth;
 import com.lingko.lingko.core.domain.auth.exception.AuthException;
 import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -27,8 +28,12 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  * <p>모바일 앱 전용 Bearer API라 cookie 세션·CSRF·form login·HTTP Basic은 쓰지 않는다. 401 본문은
  * entry point가 {@link AuthException}을 GlobalExceptionHandler로 넘겨, controller에서 인증 실패가 났을 때와
  * 같은 {@code AUTHENTICATION_FAILED} ErrorResponse(request id 포함)로 응답한다.</p>
+ *
+ * <p>servlet 웹 애플리케이션에서만 로드한다. evaluation-worker는 같은 jar를 웹 서버 없이
+ * ({@code SPRING_MAIN_WEB_APPLICATION_TYPE=none}) 실행하므로 {@code HttpSecurity}가 없어 기동이 실패한다.</p>
  */
 @Configuration
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfig {
 
     @Bean
