@@ -60,17 +60,22 @@ Backend audience 기본값은 `com.byeok.lingko`이며 `APPLE_CLIENT_ID`로 변�
 
 ## 인증 API 사용
 
-대표적으로 다음 API는 `Authorization: Bearer <access-token>`이 필요합니다.
+Backend는 Spring Security filter chain으로 **기본 거부** 정책을 씁니다. 아래 공개 목록에 없는 모든 경로는 `Authorization: Bearer <access-token>`이 필요합니다. filter는 JWT 서명·만료와 DB 세션 활성 여부를 함께 확인하므로, 로그아웃하거나 재사용 탐지로 폐기된 세션의 Access Token은 만료 전이라도 즉시 거부됩니다. 설정은 `backend/.../api/auth/SecurityConfig.java`에 있습니다.
 
-- `POST /api/evaluations/uploads`, `POST /api/evaluations/jobs`, `GET /api/evaluations/jobs/{jobId}`
-- `GET /api/evaluations/me`
-- `GET /api/quota/today`
-- `GET /api/sentences/saved`, `PATCH /api/sentences/saved/{sentenceId}`
-- `GET /api/legal/consent`, `POST /api/legal/consent`
+토큰이 없거나 형식이 올바르지 않거나 검증에 실패하면 `401 AUTHENTICATION_FAILED`를 반환합니다. 인증은 요청 본문 검증과 경로 매칭보다 먼저 일어나므로, 보호 경로에 토큰 없이 보낸 요청은 본문이 잘못됐거나 경로·method가 없어도 `401`입니다. 세션 조회 자체가 실패(DB 장애 등)하면 `401`이 아니라 `500 INTERNAL_SERVER_ERROR`를 반환해 앱이 정상 세션을 로그아웃하지 않게 합니다.
 
-토큰이 없거나 형식이 올바르지 않거나 검증에 실패하면 `401 AUTHENTICATION_FAILED`를 반환합니다.
+인증 없이 호출할 수 있는 공개 endpoint는 다음과 같습니다. 공개 endpoint는 잘못된 토큰이 함께 와도 무시하고 처리합니다.
 
-`GET /legal/{document}`와 `GET /api/legal/consent/policy`는 예외로 인증을 요구하지 않습니다. 전자는 아직 계정이 없는 가입 화면 사용자와 스토어 심사자가 문서를 열기 위해 필요하고, 후자는 가입 화면이 현재 문서 버전을 알기 위해 필요합니다. 두 응답 모두 사용자 데이터를 포함하지 않습니다.
+| 경로 | 공개 이유 |
+|---|---|
+| `POST /api/auth/oauth/login`, `/review/login`, `/token/refresh`, `/logout` | 로그인 전 호출, 로그아웃은 body의 Refresh Token으로 세션을 찾음 |
+| `GET /legal/{document}`, `GET /api/legal/consent/policy` | 가입 전 사용자와 스토어 심사자가 문서·현재 버전을 확인. 사용자 데이터 없음 |
+| `GET /api/sentences/recommended`, `GET /api/sentences/{sentenceId}` | 공용 추천 문장 |
+| `POST /api/pronunciation/convert`, `POST /api/pronunciation/prepare` | 표준 발음 변환. 사용자 데이터 없음 |
+| `GET /api/quota/ad-rewards/ssv` | AdMob 서버 callback. 서명으로 검증 |
+| `POST /api/quota/ad-rewards` | 폐기된 경로. 구버전 앱에 `410`을 반환 |
+| `GET /actuator/health`, `/actuator/prometheus`, `/app-ads.txt`, `/robots.txt` | 운영 probe·정적 파일. prometheus는 노출 설정이 켜진 경우에만 존재 |
+| `/v3/api-docs`, `/swagger-ui/**`, `/test-support/**` | 각각 `SPRINGDOC_ENABLED`, `e2e` profile에서만 등록되며 그 외에는 `404` |
 
 ## 모바일 세션
 

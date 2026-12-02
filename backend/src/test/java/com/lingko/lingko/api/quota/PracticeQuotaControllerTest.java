@@ -12,6 +12,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import com.lingko.lingko.api.auth.SecurityConfig;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -28,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 공통 활성 세션 인증 경계를 통한 할당량 접근을 검증한다.
  */
+@Import(SecurityConfig.class)
 @WebMvcTest(PracticeQuotaController.class)
 class PracticeQuotaControllerTest {
 
@@ -96,6 +99,20 @@ class PracticeQuotaControllerTest {
                         .header("Authorization", "Bearer invalid-token"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("세션 조회 장애는 401이 아니라 500으로 응답해 앱이 정상 세션을 로그아웃하지 않게 한다")
+    void sessionLookupFailureIsNotReportedAsAuthenticationFailure() throws Exception {
+        // Given: token 검증 중 DB 조회가 실패한다
+        when(activeSessionAuthenticator.authenticateBearer("Bearer valid-access-token"))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+
+        // When & Then
+        mockMvc.perform(get("/api/quota/today")
+                        .header("Authorization", "Bearer valid-access-token"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"));
     }
 
     @Test

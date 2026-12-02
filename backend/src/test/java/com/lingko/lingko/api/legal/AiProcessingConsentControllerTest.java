@@ -7,6 +7,8 @@ import com.lingko.lingko.core.domain.legal.service.AiProcessingConsentService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import com.lingko.lingko.api.auth.SecurityConfig;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -15,6 +17,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** AI 동의는 인증 계정에 귀속되고 누락된 명시적 선택은 저장되지 않는지 검증한다. */
+@Import(SecurityConfig.class)
 @WebMvcTest(AiProcessingConsentController.class)
 class AiProcessingConsentControllerTest {
     @Autowired MockMvc mvc;
@@ -36,8 +39,12 @@ class AiProcessingConsentControllerTest {
 
     @Test
     void missingChoiceIsNotImplicitPermission() throws Exception {
+        // Given: 인증이 filter에서 먼저 끝나므로 본문 검증까지 가려면 유효한 token이 필요하다
+        when(authenticator.authenticateBearer("Bearer test")).thenReturn(7L);
+
         // When & Then
-        mvc.perform(post("/api/legal/ai-consent").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/legal/ai-consent").header("Authorization", "Bearer test")
+                .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"noticeVersion\":\"2026-09-12\"}"))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(service);
