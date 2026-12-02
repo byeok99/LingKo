@@ -19,6 +19,11 @@ public class HomePage {
 
     // 화면 문구가 바뀌면 여기만 고친다
     private static final String DAILY_TAB = "Daily";
+    // 추천 문장 조회가 실패하면 홈이 그리는 "Recommendations are unavailable" 카드(home_screen.dart)의 버튼.
+    // 카드 제목은 설명 문구와 한 요소로 합쳐져 정확히 찾을 수 없어, 따로 잡히는 이 버튼으로 실패 상태를 알아본다
+    private static final String RETRY = "Retry";
+    // 추천 문장 조회 실패 카드가 떴을 때 사용자처럼 Retry를 누르는 최대 횟수
+    private static final int LOAD_RETRIES = 2;
     private static final String EMPTY_CATEGORY_TITLE = "No %s sentences yet";
     // 앱 _SentenceCategory.label 순서와 같다
     private static final List<String> CATEGORY_TABS =
@@ -45,8 +50,25 @@ public class HomePage {
         this.wait = new WebDriverWait(driver, Duration.ofSeconds(30));
     }
 
-    /** 추천 문장을 다 불러와야 탭이 그려지므로 탭이 보이면 도착으로 본다. */
+    /**
+     * 추천 문장을 다 불러와야 탭이 그려지므로 탭이 보이면 도착으로 본다.
+     *
+     * <p>CI macOS runner는 시뮬레이터·debug 앱·WebDriverAgent가 CPU를 나눠 써서, 평소 0.1초 안팎인 추천 문장 조회가
+     * 앱 API timeout(8초)을 넘겨 실패 카드가 뜰 때가 있다. 이때 사용자가 하듯 Retry를 최대 {@value #LOAD_RETRIES}번
+     * 누른다. 서버가 실제로 고장이면 다시 눌러도 실패해 마지막 대기에서 그대로 실패하므로 회귀를 가리지 않는다.</p>
+     */
     public HomePage waitUntilLoaded() {
+        for (int attempt = 0; attempt < LOAD_RETRIES; attempt++) {
+            wait.until(ExpectedConditions.or(
+                    ExpectedConditions.presenceOfElementLocated(Ui.text(DAILY_TAB)),
+                    ExpectedConditions.presenceOfElementLocated(Ui.text(RETRY))));
+            if (driver.findElements(Ui.text(RETRY)).isEmpty()) {
+                return this;
+            }
+            // 테스트 리포트(stdout)에 남겨 CI가 느렸다는 신호를 놓치지 않게 한다
+            System.out.println("추천 문장 조회 실패 카드가 떠 Retry를 누른다 (" + (attempt + 1) + "/" + LOAD_RETRIES + ")");
+            driver.findElement(Ui.text(RETRY)).click();
+        }
         wait.until(ExpectedConditions.presenceOfElementLocated(Ui.text(DAILY_TAB)));
         return this;
     }
