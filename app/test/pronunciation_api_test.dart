@@ -13,6 +13,12 @@ void main() {
     expect(resolveLingKoApiBaseUrl(), 'https://lingko-api.duckdns.org');
   });
 
+  test('ApiClient keeps the 8 second default timeout without override', () {
+    // LINGKO_API_TIMEOUT_SECONDS는 E2E CI 빌드에서만 준다. 운영 빌드의 timeout이 바뀌면 안 된다.
+    expect(defaultApiTimeout, const Duration(seconds: 8));
+    expect(ApiClient().timeout, const Duration(seconds: 8));
+  });
+
   test('ApiClient uses LINGKO_API_BASE_URL override when provided', () {
     expect(
       resolveLingKoApiBaseUrl(
