@@ -379,6 +379,9 @@ class FakePracticeQuotaApi implements PracticeQuotaApi {
   });
 
   PracticeQuota quota;
+
+  /// 비어 있지 않으면 조회마다 앞에서 하나씩 꺼내 돌려준다(서버 값이 호출마다 바뀌는 흐름 재현). 다 쓰면 [quota]를 돌려준다.
+  final List<PracticeQuota> queuedQuotas = [];
   PracticeQuota? rewardQuota;
   String? lastAccessToken;
   Object? error;
@@ -396,6 +399,9 @@ class FakePracticeQuotaApi implements PracticeQuotaApi {
       throw error!;
     }
 
+    if (queuedQuotas.isNotEmpty) {
+      return queuedQuotas.removeAt(0);
+    }
     return quota;
   }
 
@@ -2770,6 +2776,64 @@ void main() {
     );
     expect(find.text('Retry with this recording'), findsOneWidget);
     expect(find.text('Result'), findsNothing);
+  });
+
+  // 회귀: 평가가 최종 실패해 서버가 예약한 기회를 복구해도 Home이 작업 생성 직후의 차감 값에 머물던 결함(TC-031, TC-049)
+  testWidgets('evaluation failure reloads practice quota restored by server', (
+    WidgetTester tester,
+  ) async {
+    PracticeQuota quotaWith(int remaining) => PracticeQuota(
+      date: '2026-06-17',
+      freeLimit: 5,
+      freeUsed: 5 - remaining,
+      rewardedAvailable: 0,
+      remainingPractices: remaining,
+      nextRefillAt: null,
+      serverTime: null,
+    );
+    // 첫 조회 3회 → 작업 생성 직후 예약으로 2회 → 최종 실패 뒤 서버 복구로 3회
+    final quotaApi =
+        FakePracticeQuotaApi(quota: quotaWith(3))
+          ..queuedQuotas.addAll([quotaWith(3), quotaWith(2), quotaWith(3)]);
+    final evaluationApi =
+        FakeEvaluationApi()
+          ..createdJob = const EvaluationJob(
+            jobId: 'job-transient-failure',
+            status: EvaluationJobStatus.failed,
+            errorCode: 'EVALUATION_FAILED',
+          );
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: evaluationApi,
+        practiceQuotaApi: quotaApi,
+        authService: FakeAppAuthService(restoreExistingSession: true),
+        audioRecorderService: FakeAudioRecorderService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('맛있겠다.').first);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('Record'));
+    await _tapVisible(tester, find.bySemanticsLabel('Stop and analyze'));
+
+    expect(
+      find.text(
+        'The evaluation did not finish. Retry with the saved recording when available.',
+      ),
+      findsOneWidget,
+    );
+    expect(quotaApi.queuedQuotas, isEmpty);
+
+    await _tapVisible(tester, find.byTooltip('Keep practising'));
+
+    expect(find.text('3/5'), findsOneWidget);
+    expect(find.text('2/5'), findsNothing);
   });
 
   testWidgets(

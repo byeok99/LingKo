@@ -5,12 +5,14 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -20,6 +22,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -28,6 +32,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>앱 스모크 E2E와 같은 순서(업로드 티켓 → 업로드 URL로 PUT → Idempotency 작업 생성 → worker 평가 → 결과 → 기회 차감 →
  * 기록)를 API로 밟는다. 앱처럼 worker를 켜 둔 채 작업 상태가 끝날 때까지 폴링한다.</p>
+ *
+ * <p>{@code /test-support/fake-evaluation} 제어로 평가 실패·평가 전 대기를 켜면 운영의 재시도·최종 실패·AI 동의 재확인
+ * 경로를 그대로 타 평가 기회가 복구되는지도 확인한다. 테스트마다 제어를 기본값으로 되돌린다.</p>
  */
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=create-drop",
@@ -35,6 +42,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "evaluation.worker.enabled=true",
         "evaluation.worker.poll-delay-ms=100",
         "evaluation.cleanup.enabled=false",
+        // 실패 TC가 재시도 3번을 기다리지 않도록 재시도 간격을 없앤다(최대 시도 횟수는 운영 기본값 3)
+        "evaluation.worker.retry-delay-seconds=0",
         "e2e.fake-evaluation.delay-ms=0"
 })
 @AutoConfigureMockMvc
@@ -55,11 +64,104 @@ class E2eFakeEvaluationFlowIntegrationTest {
         mockMvc.perform(delete("/test-support/evaluations")).andExpect(status().isOk());
     }
 
+    @AfterEach
+    void resetFakeEvaluation() throws Exception {
+        mockMvc.perform(delete("/test-support/fake-evaluation")).andExpect(status().isOk());
+    }
+
     @Test
     @DisplayName("업로드 → 작업 생성 → worker 평가가 고정 점수 결과로 끝나고 기회 1회 차감·기록 1건이 남는다")
     void evaluationFlowCompletesWithFixedScores() throws Exception {
-        byte[] wav = silentWav();
+        String jobId = submitEvaluation();
 
+        assertThat(waitForTerminalStatus(jobId)).isEqualTo("SUCCEEDED");
+
+        mockMvc.perform(get("/api/evaluations/jobs/" + jobId).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.result.overallScore").value(85))
+                .andExpect(jsonPath("$.result.scoreBreakdown.fluency").value(80))
+                .andExpect(jsonPath("$.result.words[0].text").value("으마글"))
+                .andExpect(jsonPath("$.result.words[0].score").value(82));
+        mockMvc.perform(get("/api/quota/today").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.remainingPractices").value(2));
+        mockMvc.perform(get("/api/evaluations/me").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.items[0].originalText").value("음악을 들어요"))
+                .andExpect(jsonPath("$.items[0].overallScore").value(85));
+    }
+
+    @Test
+    @DisplayName("가짜 평가기 실패를 켜면 재시도를 모두 소진해 최종 실패하고 예약한 평가 기회가 복구된다")
+    void failingEvaluatorRestoresReservedPractice() throws Exception {
+        mockMvc.perform(put("/test-support/fake-evaluation").param("failing", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.failing").value(true));
+
+        String jobId = submitEvaluation();
+
+        assertThat(waitForTerminalStatus(jobId)).isEqualTo("FAILED");
+        mockMvc.perform(get("/api/evaluations/jobs/" + jobId).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.errorCode").value("EVALUATION_FAILED"));
+        mockMvc.perform(get("/api/quota/today").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.remainingPractices").value(3));
+        mockMvc.perform(get("/api/evaluations/me").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.totalItems").value(0));
+    }
+
+    @Test
+    @DisplayName("평가 전 대기 중 AI 처리 동의를 철회하면 평가가 중단되고 예약한 평가 기회가 복구된다")
+    void withdrawingConsentWhileHeldStopsEvaluation() throws Exception {
+        mockMvc.perform(put("/test-support/fake-evaluation").param("holdDownload", "true"))
+                .andExpect(jsonPath("$.holdDownload").value(true));
+        String jobId = submitEvaluation();
+        // 예약 직후에는 기회가 줄어 있다(앱 화면의 '2/5')
+        mockMvc.perform(get("/api/quota/today").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.remainingPractices").value(2));
+
+        String consent = mockMvc.perform(get("/api/legal/ai-consent").header("Authorization", "Bearer " + token))
+                .andReturn().getResponse().getContentAsString();
+        String noticeVersion = JsonPath.read(consent, "$.noticeVersion");
+        mockMvc.perform(post("/api/legal/ai-consent")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"granted\":false,\"noticeVersion\":\"" + noticeVersion + "\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/test-support/fake-evaluation").param("holdDownload", "false")).andExpect(status().isOk());
+
+        assertThat(waitForTerminalStatus(jobId)).isEqualTo("FAILED");
+        mockMvc.perform(get("/api/evaluations/jobs/" + jobId).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.errorCode").value("AI_CONSENT_REQUIRED"));
+        mockMvc.perform(get("/api/quota/today").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.remainingPractices").value(3));
+    }
+
+    @Test
+    @DisplayName("가이드 샘플 영상은 iOS 플레이어처럼 Range로 요청하면 206 video/mp4 조각을 돌려준다")
+    void guideVideoSupportsRangeRequests() throws Exception {
+        mockMvc.perform(get("/test-support/guide-video.mp4").header(HttpHeaders.RANGE, "bytes=0-1"))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "video/mp4"))
+                .andExpect(content().bytes(new byte[] {0, 0}));
+    }
+
+    @Test
+    @DisplayName("음수 지연은 400이다")
+    void rejectsNegativeDelay() throws Exception {
+        mockMvc.perform(put("/test-support/fake-evaluation").param("delayMs", "-1"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("저장소가 발급하지 않은 형식의 key로는 업로드할 수 없다(경로 조작 방지)")
+    void rejectsUnknownUploadKey() throws Exception {
+        mockMvc.perform(put("/test-support/uploads").param("key", "evaluation-audio/1/../../etc/passwd")
+                        .contentType("audio/wav")
+                        .content(silentWav()))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** 앱과 같은 순서로 업로드 티켓 → 업로드 URL PUT → 작업 생성까지 하고 작업 ID를 돌려준다. 문장은 '음악을 들어요'다. */
+    private String submitEvaluation() throws Exception {
+        byte[] wav = silentWav();
         String ticket = mockMvc.perform(post("/api/evaluations/uploads")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -84,30 +186,7 @@ class E2eFakeEvaluationFlowIntegrationTest {
                         .content("{\"objectKey\":\"" + objectKey + "\",\"text\":\"음악을 들어요\"}"))
                 .andExpect(status().isAccepted())
                 .andReturn().getResponse().getContentAsString();
-        String jobId = JsonPath.read(job, "$.jobId");
-
-        assertThat(waitForTerminalStatus(jobId)).isEqualTo("SUCCEEDED");
-
-        mockMvc.perform(get("/api/evaluations/jobs/" + jobId).header("Authorization", "Bearer " + token))
-                .andExpect(jsonPath("$.result.overallScore").value(85))
-                .andExpect(jsonPath("$.result.scoreBreakdown.fluency").value(80))
-                .andExpect(jsonPath("$.result.words[0].text").value("으마글"))
-                .andExpect(jsonPath("$.result.words[0].score").value(82));
-        mockMvc.perform(get("/api/quota/today").header("Authorization", "Bearer " + token))
-                .andExpect(jsonPath("$.remainingPractices").value(2));
-        mockMvc.perform(get("/api/evaluations/me").header("Authorization", "Bearer " + token))
-                .andExpect(jsonPath("$.totalItems").value(1))
-                .andExpect(jsonPath("$.items[0].originalText").value("음악을 들어요"))
-                .andExpect(jsonPath("$.items[0].overallScore").value(85));
-    }
-
-    @Test
-    @DisplayName("저장소가 발급하지 않은 형식의 key로는 업로드할 수 없다(경로 조작 방지)")
-    void rejectsUnknownUploadKey() throws Exception {
-        mockMvc.perform(put("/test-support/uploads").param("key", "evaluation-audio/1/../../etc/passwd")
-                        .contentType("audio/wav")
-                        .content(silentWav()))
-                .andExpect(status().isBadRequest());
+        return JsonPath.read(job, "$.jobId");
     }
 
     /** worker가 작업을 끝낼 때까지 앱처럼 상태를 폴링한다. 10초 안에 끝나지 않으면 마지막 상태를 돌려준다. */

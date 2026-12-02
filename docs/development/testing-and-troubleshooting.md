@@ -210,8 +210,13 @@ E2E 테스트는 소셜 로그인 화면 대신 `e2e` 프로필 전용 `POST /te
 | 운영 | e2e 프로필 | 동작 |
 |---|---|---|
 | S3 (`S3EvaluationAudioStorage`) | `E2eLocalEvaluationAudioStorage` | 업로드 티켓의 `uploadUrl`이 `PUT /test-support/uploads?key=...`(인증 없음)를 가리키고, 음성을 `e2e.audio-dir`(기본 `${java.io.tmpdir}/lingko-e2e-audio`)에 둡니다. WAV·크기·사용자 prefix 검증은 운영과 같습니다. |
-| Azure (`AzureSpeechEvaluator`) | `E2eFixedSpeechEvaluator` | `e2e.fake-evaluation.delay-ms`(기본 2000ms) 뒤 종합 85·Accuracy 84·Fluency 80·Completeness 90, 표준 발음 어절마다 82점을 돌려줍니다. 평가 전 WAV header 검증은 그대로 거칩니다. |
-| Replicate (`FrameInterpolationVideoGenerator`) | `E2eNoVideoGenerator` | 영상을 만들지 않고 정적 첫 프레임으로 강등합니다. |
+| Azure (`AzureSpeechEvaluator`) | `E2eFixedSpeechEvaluator` | 지연 시간(기본 `e2e.fake-evaluation.delay-ms`=2000ms) 뒤 종합 85·Accuracy 84·Fluency 80·Completeness 90, 표준 발음 어절마다 82점을 돌려줍니다. 평가 전 WAV header 검증은 그대로 거칩니다. 실패를 켜면 매 시도가 일시 장애로 실패해 재시도를 모두 소진하고 최종 실패(기회 복구)합니다. |
+| Replicate (`FrameInterpolationVideoGenerator`) | `E2eNoVideoGenerator` | 기본은 영상을 만들지 않고 정적 첫 프레임으로 강등합니다. 영상을 켜면 입 모양이 바뀌는 음절에 샘플 영상 `GET /test-support/guide-video.mp4`(Range 지원) URL을 돌려줍니다. URL 호스트는 `e2e.public-base-url`(기본 `http://127.0.0.1:8080`)입니다. 생성 URL은 운영처럼 음절에 저장돼 다음 평가에서 재사용되므로, 영상 없음을 확인하는 TC는 영상을 켠 적 없는 음절을 씁니다. |
+
+테스트는 `PUT /test-support/fake-evaluation`으로 가짜 평가 동작을 실행 중에 바꾸고, 끝나면 `DELETE /test-support/fake-evaluation`으로 기본값을 되돌립니다(`E2eFakeEvaluationControl`, 프로세스 메모리).
+
+- 파라미터(모두 선택, 넘긴 항목만 변경): `delayMs`(0 이상, 음수 400), `failing`(평가기 실패), `holdDownload`(worker가 평가 시작 전 음성 내려받기에서 대기. 이 사이 AI 동의를 철회하면 worker의 동의 재확인에서 중단·기회 복구), `videoEnabled`(샘플 가이드 영상). 응답은 바뀐 뒤 상태입니다.
+- 다운로드 대기는 풀지 않아도 3분 뒤 스스로 풀려 worker가 묶이지 않습니다.
 
 음성 파일이 Backend 프로세스 디스크에만 있으므로 **평가 worker도 같은 프로세스에서 돌아야 합니다.** `bootRun`은 기본값(`evaluation.worker.enabled=true`)으로 충분하고, docker compose로 띄울 때는 API 컨테이너에 worker를 켭니다(`EVALUATION_API_WORKER_ENABLED=true`).
 - 로컬 Backend에서만 `SPRING_PROFILES_ACTIVE=e2e`로 켭니다. 인증 없이 세션을 발급하고 상태를 바꾸므로 운영에는 절대 설정하지 않습니다. 프로필이 없으면 test-support 경로가 모두 404임을 `TestSupportEndpointDisabledIntegrationTest`가 보장합니다.

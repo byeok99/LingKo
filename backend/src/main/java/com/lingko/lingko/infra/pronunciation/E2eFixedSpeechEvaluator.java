@@ -4,7 +4,6 @@ import com.lingko.lingko.core.domain.evaluation.dto.AssessmentResult;
 import com.lingko.lingko.core.domain.evaluation.service.SpeechEvaluator;
 import java.util.ArrayList;
 import java.util.List;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -17,7 +16,9 @@ import org.springframework.stereotype.Component;
  * "단어 점수 신뢰 가능" 판정(EvaluationService.hasReliableWordScores)을 그대로 통과하게 한다. 음절 점수는 운영처럼
  * 쓰지 않는다(characterScoresAvailable=false).</p>
  *
- * <p>{@code e2e.fake-evaluation.delay-ms}만큼 기다린 뒤 결과를 돌려준다. 평가 대기 화면을 E2E가 볼 수 있게 하려는 것이다.
+ * <p>{@link E2eFakeEvaluationControl}의 지연 시간(기본 {@code e2e.fake-evaluation.delay-ms})만큼 기다린 뒤 결과를 돌려준다.
+ * 평가 대기 화면을 E2E가 볼 수 있게 하려는 것이다. 제어에서 실패를 켜면 Azure 일시 장애처럼 예외를 던져 worker 재시도와
+ * 최종 실패(평가 기회 복구) 경로를 운영 코드 그대로 탄다.
  * {@code e2e} 프로필에서만 등록되고 {@link Primary}로 Azure 구현 대신 주입된다. 발음 품질 자체는 검증하지 않는다.</p>
  */
 @Primary
@@ -33,15 +34,19 @@ public class E2eFixedSpeechEvaluator implements SpeechEvaluator {
     /** 모든 어절에 같은 점수를 준다. */
     public static final double WORD_SCORE = 82;
 
-    private final long delayMs;
+    private final E2eFakeEvaluationControl control;
 
-    public E2eFixedSpeechEvaluator(@Value("${e2e.fake-evaluation.delay-ms:2000}") long delayMs) {
-        this.delayMs = delayMs;
+    public E2eFixedSpeechEvaluator(E2eFakeEvaluationControl control) {
+        this.control = control;
     }
 
     @Override
     public AssessmentResult evaluate(String audioPath, String referenceText) {
-        pause();
+        E2eFakeEvaluationControl.sleep(control.delayMs());
+        if (control.failing()) {
+            // 입력 오류(INVALID_AUDIO)가 아닌 일시 장애로 분류되는 예외라 worker가 최대 시도 횟수까지 재시도한다
+            throw new IllegalStateException("e2e fake evaluation failure");
+        }
         List<AssessmentResult.WordScore> words = new ArrayList<>();
         String[] referenceWords = referenceText.trim().split("\\s+");
         for (int position = 0; position < referenceWords.length; position++) {
@@ -58,17 +63,5 @@ public class E2eFixedSpeechEvaluator implements SpeechEvaluator {
                 .wordScoresAvailable(true)
                 .wordScores(words)
                 .build();
-    }
-
-    private void pause() {
-        if (delayMs <= 0) {
-            return;
-        }
-        try {
-            Thread.sleep(delayMs);
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("fake evaluation interrupted", exception);
-        }
     }
 }
