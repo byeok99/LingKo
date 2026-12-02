@@ -117,7 +117,9 @@ jobs:
         working-directory: app
         run: |
           flutter pub get --enforce-lockfile
-          flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define="LINGKO_API_BASE_URL=$API_BASE_URL"
+          # 3코어 runner가 앱 시작 직후 포화돼 응답이 앱 기본 timeout(8초)을 넘기므로 E2E 빌드만 30초로 늘린다
+          flutter build ios --simulator --debug -t lib/main_e2e.dart --dart-define="LINGKO_API_BASE_URL=$API_BASE_URL" \
+            --dart-define=LINGKO_API_TIMEOUT_SECONDS=30
           xcrun simctl install "$SIMULATOR_NAME" build/ios/iphonesimulator/Runner.app
 
       - name: Appium 실행
