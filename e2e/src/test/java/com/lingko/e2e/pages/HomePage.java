@@ -42,6 +42,11 @@ public class HomePage {
     private static final String SAVED_BOOKMARK = "Saved. Tap to remove";
     private static final List<String> BOOKMARK_LABELS = List.of("Save this sentence", SAVED_BOOKMARK);
 
+    // 앱 실행 직후 홈이 처음 그려질 때까지 기다리는 시간. 로컬은 기본 30초면 되지만, CI macOS runner는 앱 시작 직후
+    // 포화돼 서버 응답이 20초를 넘기도 해 -De2e.homeLoadTimeoutSec로 늘린다(waitUntilLoaded에만 적용)
+    private static final Duration HOME_LOAD_TIMEOUT =
+            Duration.ofSeconds(Long.getLong("e2e.homeLoadTimeoutSec", 30));
+
     private final AppiumDriver driver;
     private final WebDriverWait wait;
 
@@ -58,8 +63,9 @@ public class HomePage {
      * 누른다. 서버가 실제로 고장이면 다시 눌러도 실패해 마지막 대기에서 그대로 실패하므로 회귀를 가리지 않는다.</p>
      */
     public HomePage waitUntilLoaded() {
+        WebDriverWait loadWait = new WebDriverWait(driver, HOME_LOAD_TIMEOUT);
         for (int attempt = 0; attempt < LOAD_RETRIES; attempt++) {
-            wait.until(ExpectedConditions.or(
+            loadWait.until(ExpectedConditions.or(
                     ExpectedConditions.presenceOfElementLocated(Ui.text(DAILY_TAB)),
                     ExpectedConditions.presenceOfElementLocated(Ui.text(RETRY))));
             if (driver.findElements(Ui.text(RETRY)).isEmpty()) {
@@ -69,7 +75,7 @@ public class HomePage {
             System.out.println("추천 문장 조회 실패 카드가 떠 Retry를 누른다 (" + (attempt + 1) + "/" + LOAD_RETRIES + ")");
             driver.findElement(Ui.text(RETRY)).click();
         }
-        wait.until(ExpectedConditions.presenceOfElementLocated(Ui.text(DAILY_TAB)));
+        loadWait.until(ExpectedConditions.presenceOfElementLocated(Ui.text(DAILY_TAB)));
         return this;
     }
 

@@ -141,6 +141,7 @@ jobs:
           ./gradlew smokeTest --no-daemon \
             -Dios.device="$SIMULATOR_NAME" \
             -Dappium.headless=true \
+            -De2e.homeLoadTimeoutSec=90 \
             -Dios.version="$IOS_VERSION" \
             -Dappium.wdaLaunchTimeoutMs=600000
 
