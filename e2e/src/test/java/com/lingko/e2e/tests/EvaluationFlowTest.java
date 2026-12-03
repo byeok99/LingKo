@@ -160,15 +160,19 @@ class EvaluationFlowTest extends BaseTest {
     class ResultShowsScores {
 
         @Test
-        @DisplayName("결과 화면에 종합 점수와 'Accuracy', 'Fluency', 'Full sentence' 점수가 0~100으로 모두 보인다")
+        @DisplayName("결과 화면에 종합 점수·등급과 'Accuracy', 'Fluency', 'Full sentence' 점수가 0~100으로 모두 보인다")
         void resultShowsOverallAndBreakdown() {
-            Map<String, Integer> scores = requestEvaluation(null, SeedSentences.DAILY_FIRST).waitUntilResult().scores();
+            EvaluationResultPage result = requestEvaluation(null, SeedSentences.DAILY_FIRST).waitUntilResult();
+            Map<String, Integer> scores = result.scores();
+            String grade = result.grade();
 
             assertAll(
                     () -> assertEquals(List.of("Overall", "Accuracy", "Fluency", "Full sentence"), List.copyOf(scores.keySet()),
                             "종합·세부 점수 4개가 모두 보여야 한다: " + scores),
                     () -> assertTrue(scores.values().stream().allMatch(score -> score >= 0 && score <= 100),
-                            "모든 점수는 0~100이어야 한다: " + scores));
+                            "모든 점수는 0~100이어야 한다: " + scores),
+                    // e2e 고정 총점 85는 서버 등급 구간(75 이상 90 미만)으로 'Good'이다
+                    () -> assertEquals("Good", grade, "총점 아래에 등급이 보여야 한다"));
         }
     }
 
@@ -204,8 +208,9 @@ class EvaluationFlowTest extends BaseTest {
     @DisplayName("TC-035 음절을 누르면 입 모양과 혀 위치 가이드 영상이 재생된다")
     class GuideVideoPlays {
 
-        // '맛있겠다'의 표준 발음 어절. 네 음절 모두 입 모양이 바뀌는 음절이라 어느 음절이 열려도 backend가 가이드 영상을 만든다(e2e는 샘플 영상)
+        // '맛있겠다'의 표준 발음 어절과 그 첫 음절. 입 모양이 바뀌는 음절이라 backend가 가이드 영상을 만든다(e2e는 샘플 영상)
         private static final String WORD = "마싣껟따";
+        private static final String SYLLABLE = "마";
 
         @BeforeEach
         void given() {
@@ -217,14 +222,14 @@ class EvaluationFlowTest extends BaseTest {
         void guideVideoPlaysAndPauses() {
             GuideSheetPage guide = requestEvaluation("Food", SeedSentences.FOOD_FIRST)
                     .waitUntilResult()
-                    .openGuide(WORD)
+                    .openGuide(WORD, SYLLABLE)
                     .waitUntilPlaying();
             String syllable = guide.syllable();
             boolean pausedAfterTap = !guide.togglePlayback().isPlaying();
             boolean playingAgain = guide.togglePlayback().isPlaying();
 
             assertAll(
-                    () -> assertTrue(!syllable.isEmpty() && WORD.contains(syllable), "어절의 음절 가이드가 열려야 한다: " + syllable),
+                    () -> assertEquals(SYLLABLE, syllable, "누른 음절의 가이드가 열려야 한다"),
                     () -> assertTrue(pausedAfterTap, "'Pause guide'를 누르면 영상이 멈춰야 한다('Play guide'로 바뀜)"),
                     () -> assertTrue(playingAgain, "'Play guide'를 누르면 다시 재생돼야 한다"));
         }
@@ -237,19 +242,20 @@ class EvaluationFlowTest extends BaseTest {
         // 영상 생성을 켜지 않았으므로 생성기가 "영상 없음"을 돌려주고(운영의 생성 실패와 같은 경로) 정적 이미지로 강등된다.
         // 생성 영상은 음절에 저장돼 재사용되므로, 영상을 켜는 TC-035의 음절과 겹치지 않는 어절을 쓴다
         private static final String WORD = "천천히";
+        private static final String SYLLABLE = "천";
 
         @Test
         @DisplayName("영상이 없는 음절의 가이드 시트는 영상 대신 이미지를 보여 주고 열린 상태로 유지된다")
         void guideFallsBackToImage() throws InterruptedException {
             GuideSheetPage guide = requestEvaluation(null, SeedSentences.DAILY_FIRST)
                     .waitUntilResult()
-                    .openGuide(WORD);
+                    .openGuide(WORD, SYLLABLE);
             String syllable = guide.syllable();
             // 이미지가 네트워크로 그려지고, 실패했다면 'Guide unavailable'로 바뀔 시간을 둔다
             Thread.sleep(3_000);
 
             assertAll(
-                    () -> assertTrue(!syllable.isEmpty() && WORD.contains(syllable), "어절의 음절 가이드가 열려야 한다: " + syllable),
+                    () -> assertEquals(SYLLABLE, syllable, "누른 음절의 가이드가 열려야 한다"),
                     () -> assertFalse(guide.hasVideoControl(), "영상 재생 버튼이 없어야 한다(이미지 가이드)"),
                     () -> assertFalse(guide.showsUnavailable(), "가이드 이미지가 불러와져야 한다('Guide unavailable' 아님)"),
                     () -> assertTrue(guide.isOpen(), "가이드 시트가 닫히지 않고 열려 있어야 한다"));

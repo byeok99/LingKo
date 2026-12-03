@@ -3,7 +3,9 @@ package com.lingko.e2e.pages;
 import com.lingko.e2e.support.Ui;
 import io.appium.java_client.AppiumDriver;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
+import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 
@@ -62,23 +64,37 @@ public class GuideSheetPage {
         return !driver.findElements(Ui.text(UNAVAILABLE)).isEmpty();
     }
 
-    /** 영상이 초기화돼 재생 중('Pause guide' 버튼)이 될 때까지 기다린다. */
+    /** 첫 영상(입 모양)이 초기화돼 재생 중('Pause guide' 버튼)이 될 때까지 기다린다. */
     public GuideSheetPage waitUntilPlaying() {
-        new WebDriverWait(driver, VIDEO_READY).until(ExpectedConditions.presenceOfElementLocated(Ui.text(PAUSE)));
+        new WebDriverWait(driver, VIDEO_READY).until(d -> PAUSE.equals(firstControlLabel()));
         return this;
     }
 
-    /** 영상이 재생 중인지(버튼이 'Pause guide'). */
+    /**
+     * 첫 영상이 재생 중인지(버튼이 'Pause guide'). 입 모양·혀 위치가 모두 영상이면 버튼이 두 개라,
+     * 화면 전체에서 찾으면 다른 영상 상태가 섞이므로 위에 있는 첫 영상의 버튼만 본다.
+     */
     public boolean isPlaying() {
-        return !driver.findElements(Ui.text(PAUSE)).isEmpty();
+        return PAUSE.equals(firstControlLabel());
     }
 
-    /** 재생 중이면 일시정지, 멈춰 있으면 재생 버튼을 누르고, 버튼이 반대 상태로 바뀔 때까지 기다린다. */
+    /** 첫 영상의 재생·일시정지 버튼을 누르고, 그 버튼이 반대 상태로 바뀔 때까지 기다린다. */
     public GuideSheetPage togglePlayback() {
-        boolean playing = isPlaying();
-        driver.findElement(Ui.text(playing ? PAUSE : PLAY)).click();
-        new WebDriverWait(driver, Duration.ofSeconds(10))
-                .until(ExpectedConditions.presenceOfElementLocated(Ui.text(playing ? PLAY : PAUSE)));
+        String before = firstControlLabel();
+        firstControl().click();
+        String expected = PAUSE.equals(before) ? PLAY : PAUSE;
+        new WebDriverWait(driver, Duration.ofSeconds(10)).until(d -> expected.equals(firstControlLabel()));
         return this;
+    }
+
+    private WebElement firstControl() {
+        return driver.findElements(Ui.anyText(driver, List.of(PLAY, PAUSE))).stream()
+                .min(Comparator.comparingInt(element -> element.getRect().getY()))
+                .orElseThrow(() -> new IllegalStateException("영상 재생·일시정지 버튼이 없다"));
+    }
+
+    private String firstControlLabel() {
+        List<WebElement> controls = driver.findElements(Ui.anyText(driver, List.of(PLAY, PAUSE)));
+        return controls.isEmpty() ? "" : Ui.labelOf(driver, firstControl());
     }
 }

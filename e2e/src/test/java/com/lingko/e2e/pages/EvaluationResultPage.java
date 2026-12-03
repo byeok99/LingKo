@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.openqa.selenium.By;
 import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
@@ -27,8 +28,12 @@ public class EvaluationResultPage {
     private static final String WAITING_TITLE = "Scoring";
     // 결과 화면 제목(result_screen.dart)
     private static final String RESULT_TITLE = "Result";
-    // 점수 카드 label: "85\nAccuracy 84\nFluency 80\nFull sentence 90\n요약". 화면 글자가 한 label로 합쳐져 보인다
-    private static final Pattern SCORE_CARD = Pattern.compile("^(\\d+)\\nAccuracy (\\d+)\\nFluency (\\d+)\\nFull sentence (\\d+)");
+    // 점수 카드 label: "85\nGood\nAccuracy 84\nFluency 80\nFull sentence 90\n요약". 화면 글자가 한 label로 합쳐져 보인다.
+    // 총점 아래 등급 줄은 서버가 등급을 주지 않으면 없다
+    private static final Pattern SCORE_CARD =
+            Pattern.compile("^(\\d+)\\n(?:([A-Za-z][A-Za-z ]*)\\n)?Accuracy (\\d+)\\nFluency (\\d+)\\nFull sentence (\\d+)");
+    // 음절 칩 label(word_syllable_explorer.dart): "천. Open pronunciation guide."
+    private static final String SYLLABLE_SUFFIX = ". Open pronunciation guide.";
     // 단어 버튼 label: "단어, score 82. Show syllables." 또는 "단어, score unavailable. ..."
     private static final Pattern WORD_BUTTON = Pattern.compile("^(.+), score (\\d+|unavailable)\\. Show syllables\\.$");
     // 대기 화면 왼쪽 위 버튼(evaluation_progress_panel.dart tooltip). 평가는 계속되고 홈 탭으로 나간다
@@ -120,14 +125,17 @@ public class EvaluationResultPage {
     }
 
     /**
-     * 어절 행을 눌러 그 어절의 음절 가이드 시트를 연다. 열린 음절은 {@link GuideSheetPage#syllable()}로 확인한다.
+     * 음절 칩을 눌러 발음 가이드 시트를 연다. 칩은 선택된 어절 행에만 펼쳐지므로, 안 보이면 그 음절이 든 어절 행을 먼저 누른다.
      *
-     * <p>음절 칩은 선택된 어절 행 안에 그려지지만 행이 접근성 하위 요소를 막아(excludeSemantics) 칩을 이름으로 찾을 수 없다
-     * (Notion Defect로 기록한 접근성 결함). 처음 선택된 행(점수가 가장 낮은 어절, 같으면 첫 어절)은 이미 칩이 펼쳐져 있어,
-     * 행 가운데를 누르면 그 자리의 음절 칩이 눌린다. 그래서 어느 음절이 열릴지는 화면 배치에 달려 있다.</p>
+     * @param word 음절이 든 표준 발음 어절(어절 행 글자)
+     * @param syllable 열 음절
      */
-    public GuideSheetPage openGuide(String word) {
-        Ui.scrollIntoView(driver, Ui.textStartingWith(driver, word + ", score"), Ui.Scroll.TOWARD_BOTTOM).click();
+    public GuideSheetPage openGuide(String word, String syllable) {
+        By chip = Ui.text(syllable + SYLLABLE_SUFFIX);
+        if (driver.findElements(chip).isEmpty()) {
+            Ui.scrollIntoView(driver, Ui.textStartingWith(driver, word + ", score"), Ui.Scroll.TOWARD_BOTTOM).click();
+        }
+        Ui.scrollIntoView(driver, chip, Ui.Scroll.TOWARD_BOTTOM).click();
         return new GuideSheetPage(driver).waitUntilOpen();
     }
 
@@ -148,13 +156,24 @@ public class EvaluationResultPage {
             if (card.find()) {
                 Map<String, Integer> scores = new LinkedHashMap<>();
                 scores.put("Overall", Integer.parseInt(card.group(1)));
-                scores.put("Accuracy", Integer.parseInt(card.group(2)));
-                scores.put("Fluency", Integer.parseInt(card.group(3)));
-                scores.put("Full sentence", Integer.parseInt(card.group(4)));
+                scores.put("Accuracy", Integer.parseInt(card.group(3)));
+                scores.put("Fluency", Integer.parseInt(card.group(4)));
+                scores.put("Full sentence", Integer.parseInt(card.group(5)));
                 return scores;
             }
         }
         return Map.of();
+    }
+
+    /** 점수 카드 총점 아래의 등급("Excellent", "Good", "Needs work"). 카드나 등급 줄이 없으면 빈 문자열이다. */
+    public String grade() {
+        for (WebElement text : driver.findElements(Ui.staticTexts(driver))) {
+            Matcher card = SCORE_CARD.matcher(Ui.labelOf(driver, text));
+            if (card.find()) {
+                return card.group(2) == null ? "" : card.group(2);
+            }
+        }
+        return "";
     }
 
     /** 'Pronunciation by word'의 단어별 점수를 화면 순서대로. 값은 점수 숫자이거나 "unavailable"이다. 단어는 표준 발음 어절이다. */
