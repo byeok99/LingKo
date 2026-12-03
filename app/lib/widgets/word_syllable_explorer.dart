@@ -116,79 +116,86 @@ class _WordRow extends StatelessWidget {
     final textColor =
         needsWork ? scoreColor(context, score) : context.palette.textPrimary;
 
-    return Semantics(
-      button: true,
-      selected: selected,
-      label:
-          available
-              ? '${word.text}, score $score. Show syllables.'
-              : '${word.text}, score unavailable. Show syllables.',
-      excludeSemantics: true,
-      child: Material(
-        color: selected ? context.palette.blue50 : context.palette.card,
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-            decoration: BoxDecoration(
-              border:
-                  showDivider
-                      ? Border(
-                        bottom: BorderSide(color: context.palette.lineSubtle),
-                      )
-                      : null,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        word.text,
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w900,
+    // 어절 줄만 하나의 버튼으로 읽히게 한다. 펼친 음절 칩은 이 버튼 밖에 둬야 VoiceOver·TalkBack이
+    // 칩마다 '<음절>. Open pronunciation guide.' 버튼으로 찾을 수 있다. 행 전체를 excludeSemantics로 감싸면
+    // 칩까지 숨겨져 스크린리더로 음절 가이드를 열 수 없었다.
+    return Material(
+      color: selected ? context.palette.blue50 : context.palette.card,
+      child: Container(
+        decoration: BoxDecoration(
+          border:
+              showDivider
+                  ? Border(
+                    bottom: BorderSide(color: context.palette.lineSubtle),
+                  )
+                  : null,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Semantics(
+              button: true,
+              selected: selected,
+              label:
+                  available
+                      ? '${word.text}, score $score. Show syllables.'
+                      : '${word.text}, score unavailable. Show syllables.',
+              excludeSemantics: true,
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  // 펼쳤을 때는 칩과의 간격(9)만 남겨 이전 배치와 같은 간격을 유지한다.
+                  padding: EdgeInsets.fromLTRB(13, 11, 13, selected ? 9 : 11),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          word.text,
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                          ),
                         ),
                       ),
-                    ),
-                    if (word.romanization.trim().isNotEmpty) ...[
+                      if (word.romanization.trim().isNotEmpty) ...[
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: RomanizationText(
+                            word.romanization,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
                       const SizedBox(width: 10),
-                      Flexible(
-                        child: RomanizationText(
-                          word.romanization,
-                          fontSize: 10,
+                      SizedBox(
+                        width: 40,
+                        child: Text(
+                          available ? '$score' : '—',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            color:
+                                available
+                                    ? scoreColor(context, score!)
+                                    : context.palette.textMuted,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ],
-                    const SizedBox(width: 10),
-                    SizedBox(
-                      width: 40,
-                      child: Text(
-                        available ? '$score' : '—',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          color:
-                              available
-                                  ? scoreColor(context, score!)
-                                  : context.palette.textMuted,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-                if (selected) ...[
-                  const SizedBox(height: 9),
-                  _SyllableChips(word: word),
-                ],
-              ],
+              ),
             ),
-          ),
+            if (selected)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(13, 0, 13, 11),
+                child: _SyllableChips(word: word),
+              ),
+          ],
         ),
       ),
     );
