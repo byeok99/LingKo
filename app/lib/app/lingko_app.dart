@@ -72,6 +72,10 @@ class LingKoApp extends StatelessWidget {
     this.bannerAdService,
     this.advertisingPrivacyService,
     this.onRequestPracticeReward,
+    this.consentStatusRetryDelays = const [
+      Duration(seconds: 1),
+      Duration(seconds: 2),
+    ],
   });
 
   final PronunciationApi? pronunciationApi;
@@ -90,6 +94,10 @@ class LingKoApp extends StatelessWidget {
 
   /// 테스트·호스트 앱이 광고 지급 흐름 전체를 대체할 때만 사용하는 override다.
   final Future<void> Function()? onRequestPracticeReward;
+
+  /// 동의 상태 조회가 일시 장애로 실패했을 때 다시 묻기 전 기다리는 간격. 길이가 재시도 횟수다(기본 2회, 총 3번 조회).
+  /// 테스트는 빈 목록으로 재시도를 끈다.
+  final List<Duration> consentStatusRetryDelays;
 
   @override
   Widget build(BuildContext context) {
@@ -130,6 +138,7 @@ class LingKoApp extends StatelessWidget {
         bannerAdService: banners,
         advertisingPrivacyService: adsPrivacy,
         onRequestPracticeReward: onRequestPracticeReward,
+        consentStatusRetryDelays: consentStatusRetryDelays,
       ),
     );
   }
@@ -154,6 +163,7 @@ class LingKoShell extends StatefulWidget {
     required this.bannerAdService,
     required this.advertisingPrivacyService,
     this.onRequestPracticeReward,
+    this.consentStatusRetryDelays = const [],
   });
 
   final PronunciationApi pronunciationApi;
@@ -170,6 +180,9 @@ class LingKoShell extends StatefulWidget {
   final AppBannerAdService bannerAdService;
   final AdvertisingPrivacyService advertisingPrivacyService;
   final Future<void> Function()? onRequestPracticeReward;
+
+  /// [LingKoApp.consentStatusRetryDelays]를 그대로 받는다.
+  final List<Duration> consentStatusRetryDelays;
 
   @override
   State<LingKoShell> createState() => _LingKoShellState();
@@ -406,6 +419,30 @@ class _LingKoShellState extends State<LingKoShell> {
     }
   }
 
+  /// 동의 gate가 쓰는 현재 약관 동의 상태 조회. 일시 장애면 [LingKoApp.consentStatusRetryDelays] 간격으로 다시 묻는다.
+  ///
+  /// 응답이 늦거나(timeout) 연결이 끊긴 순간 한 번 실패했다고 fail-closed 동의 화면에 세우면, 이미 동의한 사용자가
+  /// "Could not verify your agreement" 화면에 막힌다(느린 망·서버 지연에서 재현). 그래서 서버가 판정하지 못한
+  /// 오류(statusCode 없음 또는 5xx)만 다시 시도하고, 4xx·세션 만료는 다시 물어도 같으므로 바로 던진다.
+  /// 모두 실패하면 마지막 오류를 던져 호출부의 fail-closed 처리를 그대로 탄다.
+  Future<LegalConsentStatus> _fetchConsentStatusWithRetry() async {
+    for (final delay in widget.consentStatusRetryDelays) {
+      try {
+        return await widget.authService.fetchLegalConsentStatus();
+      } on ApiException catch (error) {
+        final status = error.statusCode;
+        if (status != null && status < 500) {
+          rethrow;
+        }
+      }
+      await Future<void>.delayed(delay);
+      if (!mounted) {
+        break;
+      }
+    }
+    return widget.authService.fetchLegalConsentStatus();
+  }
+
   Future<void> restoreSession() async {
     // 보안 저장소 확인이 끝날 때까지 시작 화면을 유지해 로그인 화면과 홈 화면의 순간 전환을 막는다.
     try {
@@ -424,8 +461,7 @@ class _LingKoShellState extends State<LingKoShell> {
         try {
           // 토큰 존재만으로 Home을 열면 이전 버전 사용자가 동의 gate를 우회한다.
           // 보호 API가 현재 사용자·현재 문서 버전을 판정한 뒤에만 앱 데이터를 노출한다.
-          final consentStatus =
-              await widget.authService.fetchLegalConsentStatus();
+          final consentStatus = await _fetchConsentStatusWithRetry();
           if (!mounted) {
             return;
           }
@@ -555,7 +591,7 @@ class _LingKoShellState extends State<LingKoShell> {
     }
 
     try {
-      final consentStatus = await widget.authService.fetchLegalConsentStatus();
+      final consentStatus = await _fetchConsentStatusWithRetry();
       if (!mounted) {
         return;
       }
