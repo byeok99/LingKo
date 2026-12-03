@@ -601,7 +601,8 @@ class _HistoryScoreBreakdown extends StatelessWidget {
         const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: _HistoryScoreMetric(
-            label: 'Completeness',
+            // 결과 화면 점수 카드와 같은 이름을 쓴다. 같은 completeness 점수를 화면마다 다르게 부르면 다른 지표로 오해한다.
+            label: 'Full sentence',
             score: breakdown.completeness,
           ),
         ),

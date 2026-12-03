@@ -77,6 +77,7 @@ class ResultScreen extends StatelessWidget {
                     fluency: currentResult.scoreBreakdown.fluency,
                     completeness: currentResult.scoreBreakdown.completeness,
                     summary: currentResult.summary,
+                    gradeLabel: currentResult.gradeLabel,
                   ),
                   const SizedBox(height: 6),
                   // 표준 발음은 별도 섹션 제목보다 카드 안의 짧은 label로 설명한다.

@@ -66,6 +66,7 @@ class ScoreCard extends StatelessWidget {
     required this.fluency,
     required this.completeness,
     required this.summary,
+    this.gradeLabel = '',
   });
 
   final int overallScore;
@@ -73,6 +74,10 @@ class ScoreCard extends StatelessWidget {
   final int fluency;
   final int completeness;
   final String summary;
+
+  /// 서버가 총점 구간으로 정한 등급("Excellent" 90 이상, "Good" 75 이상, "Needs work" 그 미만).
+  /// 빈 문자열이면(등급을 주지 않는 구버전 응답 등) 총점 아래 등급 줄을 그리지 않는다.
+  final String gradeLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -97,17 +102,35 @@ class ScoreCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                '$overallScore',
-                style: TextStyle(
-                  color: color,
-                  fontSize: 62,
-                  height: 1,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -3,
-                  // 점수가 바뀌어도 자리가 흔들리지 않도록 고정폭 숫자를 쓴다.
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+              // 총점 바로 아래에 등급을 둬 숫자의 의미("잘했나")를 한 단어로 함께 읽게 한다.
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$overallScore',
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 62,
+                      height: 1,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -3,
+                      // 점수가 바뀌어도 자리가 흔들리지 않도록 고정폭 숫자를 쓴다.
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (gradeLabel.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      gradeLabel,
+                      key: const ValueKey('score-card-grade'),
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ],
               ),
               const SizedBox(width: 20),
               Expanded(
