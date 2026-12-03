@@ -23,7 +23,7 @@ public class HistoryDetailPage {
     private static final String STANDARD_PRONUNCIATION = "Standard pronunciation";
     private static final String PRACTICE_AGAIN = "Practice again";
     // 세부 점수 이름. 화면에서 숫자 줄 아래 같은 순서로 놓인다
-    private static final List<String> BREAKDOWN_LABELS = List.of("Accuracy", "Fluency", "Completeness");
+    private static final List<String> BREAKDOWN_LABELS = List.of("Accuracy", "Fluency", "Full sentence");
     // 단어 버튼 label(word_syllable_explorer.dart): "단어, score 65. Show syllables." 또는 "단어, score unavailable. ..."
     private static final Pattern WORD_BUTTON = Pattern.compile("^(.+), score (\\d+|unavailable)\\. Show syllables\\.$");
     private static final Pattern NUMBER = Pattern.compile("^\\d+$");
@@ -60,7 +60,7 @@ public class HistoryDetailPage {
     }
 
     /**
-     * 세부 점수 이름(Accuracy·Fluency·Completeness)과 그 위에 놓인 숫자를 짝지어 돌려준다.
+     * 세부 점수 이름(Accuracy·Fluency·Full sentence)과 그 위에 놓인 숫자를 짝지어 돌려준다.
      * 숫자와 이름이 서로 다른 요소라, 이름 바로 위에서 가로 위치가 겹치는 숫자를 그 이름의 점수로 본다.
      */
     public Map<String, Integer> scoreBreakdown() {

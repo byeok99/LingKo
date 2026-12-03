@@ -97,7 +97,7 @@ class ReviewScreenTest extends BaseTest {
         }
 
         @Test
-        @DisplayName("문장·종합 72·Accuracy 70·Fluency 80·Completeness 75·단어 65/80이 보인다")
+        @DisplayName("문장·종합 72·Accuracy 70·Fluency 80·Full sentence 75·단어 65/80이 보인다")
         void showsSentenceScoresAndWords() {
             new HomePage(driver()).waitUntilLoaded();
             ReviewPage review = BottomTabs.openReview(driver()).waitUntilHistoryLoaded();
@@ -106,7 +106,7 @@ class ReviewScreenTest extends BaseTest {
 
             assertAll(
                     () -> assertEquals(72, detail.overallScore(), "종합 점수"),
-                    () -> assertEquals(Map.of("Accuracy", 70, "Fluency", 80, "Completeness", 75), detail.scoreBreakdown(),
+                    () -> assertEquals(Map.of("Accuracy", 70, "Fluency", 80, "Full sentence", 75), detail.scoreBreakdown(),
                             "세부 점수"),
                     () -> assertEquals(Map.of("으마글", "65", "드러요", "80"), detail.wordScores(), "단어별 점수"));
         }

@@ -659,6 +659,7 @@ class FakeAppAuthService implements AppAuthService {
     this.legalConsentPolicyError,
     this.legalConsentStatusError,
     this.legalConsentStatusResponses = const [],
+    this.legalConsentStatusTransientFailures = 0,
     this.legalConsentRecordError,
   });
 
@@ -670,6 +671,9 @@ class FakeAppAuthService implements AppAuthService {
   final Object? legalConsentPolicyError;
   final Object? legalConsentStatusError;
   final List<LegalConsentStatus> legalConsentStatusResponses;
+
+  /// 처음 N번의 동의 상태 조회를 timeout(statusCode 없는 ApiException)으로 실패시킨다. 느린 망·서버 지연 재현용.
+  final int legalConsentStatusTransientFailures;
   final Object? legalConsentRecordError;
   bool signInCalled = false;
   bool appleSignInCalled = false;
@@ -757,6 +761,9 @@ class FakeAppAuthService implements AppAuthService {
   @override
   Future<LegalConsentStatus> fetchLegalConsentStatus() async {
     final responseIndex = legalConsentStatusFetchCount++;
+    if (responseIndex < legalConsentStatusTransientFailures) {
+      throw const ApiException('Request timed out');
+    }
     if (legalConsentStatusError != null) {
       throw legalConsentStatusError!;
     }
@@ -1493,6 +1500,90 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Practice by situation'), findsNothing);
+  });
+
+  // 느린 망에서 한 번의 timeout으로 이미 동의한 사용자를 동의 화면에 세우지 않도록 일시 장애만 다시 묻는다.
+  testWidgets('Consent status timeout is retried before failing closed', (
+    WidgetTester tester,
+  ) async {
+    final authService = FakeAppAuthService(
+      restoreExistingSession: true,
+      legalConsentStatusTransientFailures: 2,
+    );
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: FakeEvaluationApi(),
+        practiceQuotaApi: FakePracticeQuotaApi(),
+        authService: authService,
+        audioRecorderService: FakeAudioRecorderService(),
+        consentStatusRetryDelays: const [Duration.zero, Duration.zero],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(authService.legalConsentStatusFetchCount, 3);
+    expect(find.text('Practice by situation'), findsOneWidget);
+    expect(find.text('Before you start'), findsNothing);
+  });
+
+  testWidgets('Consent status keeps failing closed after retries run out', (
+    WidgetTester tester,
+  ) async {
+    final authService = FakeAppAuthService(
+      restoreExistingSession: true,
+      legalConsentStatusTransientFailures: 99,
+    );
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: FakeEvaluationApi(),
+        practiceQuotaApi: FakePracticeQuotaApi(),
+        authService: authService,
+        audioRecorderService: FakeAudioRecorderService(),
+        consentStatusRetryDelays: const [Duration.zero, Duration.zero],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(authService.legalConsentStatusFetchCount, 3);
+    expect(
+      find.text('Could not verify your agreement. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Practice by situation'), findsNothing);
+  });
+
+  testWidgets('Consent status client error is not retried', (
+    WidgetTester tester,
+  ) async {
+    final authService = FakeAppAuthService(
+      restoreExistingSession: true,
+      legalConsentStatusError: const ApiException(
+        'Bad request',
+        statusCode: 400,
+      ),
+    );
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: FakeEvaluationApi(),
+        practiceQuotaApi: FakePracticeQuotaApi(),
+        authService: authService,
+        audioRecorderService: FakeAudioRecorderService(),
+        consentStatusRetryDelays: const [Duration.zero, Duration.zero],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(authService.legalConsentStatusFetchCount, 1);
+    expect(find.text('Before you start'), findsOneWidget);
   });
 
   testWidgets('Expired session while saving consent returns to login', (
@@ -2559,38 +2650,41 @@ void main() {
 
   // 서버 100자 상한 경계(TC-017 100자 가능, TC-018 101자 안내): 101자는 서버에 보내지 않고 이유를 알려 주고, 100자는 그대로 준비 요청한다.
   // 서버 400을 그대로 보이면 일반 준비 실패 문구라 사용자가 길이 때문인지 알 수 없었다.
-  testWidgets('Practice blocks sentences over 100 characters with the limit reason', (
-    WidgetTester tester,
-  ) async {
-    final api = FakePronunciationApi();
-    await tester.pumpWidget(
-      LingKoApp(
-        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
-        pronunciationApi: api,
-        sentenceApi: FakeSentenceApi(),
-        evaluationApi: FakeEvaluationApi(),
-        authService: FakeAppAuthService(restoreExistingSession: true),
-        audioRecorderService: FakeAudioRecorderService(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(_navigationLabel('Practice'));
-    await tester.pumpAndSettle();
-    final sentenceField = find.byKey(const ValueKey('practice-sentence-field'));
-    const limitMessage =
-        'Sentences can be up to 100 characters. Shorten it and try again.';
+  testWidgets(
+    'Practice blocks sentences over 100 characters with the limit reason',
+    (WidgetTester tester) async {
+      final api = FakePronunciationApi();
+      await tester.pumpWidget(
+        LingKoApp(
+          aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+          pronunciationApi: api,
+          sentenceApi: FakeSentenceApi(),
+          evaluationApi: FakeEvaluationApi(),
+          authService: FakeAppAuthService(restoreExistingSession: true),
+          audioRecorderService: FakeAudioRecorderService(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_navigationLabel('Practice'));
+      await tester.pumpAndSettle();
+      final sentenceField = find.byKey(
+        const ValueKey('practice-sentence-field'),
+      );
+      const limitMessage =
+          'Sentences can be up to 100 characters. Shorten it and try again.';
 
-    await tester.enterText(sentenceField, '가' * 101);
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(api.requestedTexts, isEmpty);
-    expect(find.text(limitMessage), findsOneWidget);
-    expect(find.text('Record'), findsNothing);
+      await tester.enterText(sentenceField, '가' * 101);
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(api.requestedTexts, isEmpty);
+      expect(find.text(limitMessage), findsOneWidget);
+      expect(find.text('Record'), findsNothing);
 
-    await tester.enterText(sentenceField, '가' * 100);
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(api.requestedTexts, ['가' * 100]);
-    expect(find.text(limitMessage), findsNothing);
-  });
+      await tester.enterText(sentenceField, '가' * 100);
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(api.requestedTexts, ['가' * 100]);
+      expect(find.text(limitMessage), findsNothing);
+    },
+  );
 
   testWidgets(
     'Selecting the same recommendation replaces an unfinished draft',
@@ -2792,9 +2886,8 @@ void main() {
       serverTime: null,
     );
     // 첫 조회 3회 → 작업 생성 직후 예약으로 2회 → 최종 실패 뒤 서버 복구로 3회
-    final quotaApi =
-        FakePracticeQuotaApi(quota: quotaWith(3))
-          ..queuedQuotas.addAll([quotaWith(3), quotaWith(2), quotaWith(3)]);
+    final quotaApi = FakePracticeQuotaApi(quota: quotaWith(3))
+      ..queuedQuotas.addAll([quotaWith(3), quotaWith(2), quotaWith(3)]);
     final evaluationApi =
         FakeEvaluationApi()
           ..createdJob = const EvaluationJob(
@@ -3040,7 +3133,7 @@ void main() {
     expect(find.text('ma-sit-ge-tta'), findsWidgets);
     expect(find.text('Accuracy'), findsOneWidget);
     expect(find.text('Fluency'), findsOneWidget);
-    expect(find.text('Completeness'), findsOneWidget);
+    expect(find.text('Full sentence'), findsOneWidget);
     expect(find.text('88'), findsOneWidget);
     await _tapVisible(tester, find.byKey(const ValueKey('word-score-0')));
     expect(find.text('맛'), findsOneWidget);
@@ -3091,7 +3184,7 @@ void main() {
     );
 
     expect(find.text('SCORE DETAILS'), findsOneWidget);
-    expect(find.text('Completeness'), findsOneWidget);
+    expect(find.text('Full sentence'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -3808,6 +3901,83 @@ void main() {
     // 가이드 종류를 제목으로 되풀이하지 않는다. 시트가 열렸는지로 확인한다.
     expect(find.byType(GuideSheet), findsOneWidget);
   });
+
+  // 결과 카드가 서버 등급을 총점 아래에 보이고, 펼친 음절 칩이 스크린리더에 각자 버튼으로 노출되는지 확인한다.
+  // 칩이 어절 행의 excludeSemantics에 가려 VoiceOver로 음절 가이드를 열 수 없던 회귀를 막는다.
+  testWidgets(
+    'Result shows grade and exposes syllable chips to screen readers',
+    (WidgetTester tester) async {
+      final semantics = tester.ensureSemantics();
+      const character = CharacterResult(
+        character: '마',
+        score: 0,
+        note: '',
+        kind: 'MOUTH',
+        mouthGuideUrl: 'https://example.com/mouth.png',
+      );
+      const result = PracticeResult(
+        overallScore: 82,
+        gradeLabel: 'Good',
+        summary: 'Keep practicing.',
+        characterScoreStatus: ScoreStatus.unavailable,
+        scoreBreakdown: PracticeScoreBreakdown(
+          accuracy: 82,
+          fluency: 80,
+          completeness: 84,
+        ),
+        weakCharacters: [],
+        characters: [character],
+        words: [
+          PracticeWordResult(
+            position: 0,
+            text: '마',
+            score: 82,
+            scoreStatus: ScoreStatus.available,
+            syllables: [character],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ResultScreen(
+              sentence: const PracticeSentence(
+                text: '마',
+                pronunciation: '마',
+                translation: '',
+                level: 'CUSTOM',
+                category: 'Free practice',
+                point: '',
+                score: 0,
+                characters: [],
+              ),
+              result: result,
+              onTryAgain: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('score-card-grade')), findsOneWidget);
+      expect(find.text('Good'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('word-score-0')),
+        300,
+      );
+      expect(
+        find.bySemanticsLabel('마, score 82. Show syllables.'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('마. Open pronunciation guide.'),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    },
+  );
 
   testWidgets('Result groups word scores and switches guide-only syllables', (
     WidgetTester tester,
