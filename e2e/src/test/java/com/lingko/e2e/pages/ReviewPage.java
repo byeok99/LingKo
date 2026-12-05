@@ -24,6 +24,8 @@ public class ReviewPage {
     private static final String HISTORY_TITLE = "Recent history";
     // 점수 변화 그래프의 접근성 label 앞부분(review_screen.dart). 진행 요약 카드 label 끝에 합쳐져 보인다
     private static final String PROGRESS_CHART = "Recent scores ";
+    // 평균 점수 카드(review_screen.dart _AverageScoreCard)의 접근성 문장 시작
+    private static final String AVERAGE_CARD_PREFIX = "Average score ";
     // 기록 행 label: "점수\n문장\n로마자\n날짜". 행마다 하나의 요소로 합쳐져 보인다
     private static final Pattern HISTORY_ROW = Pattern.compile("^(\\d+)\\n([^\\n]+)\\n");
 
@@ -55,22 +57,38 @@ public class ReviewPage {
     }
 
     /**
-     * 지금 화면에 보이는 기록 행의 문장을 위에서 아래 순서로 돌려준다. 행의 화면 y좌표로 순서를 정한다.
-     * 스크롤하지 않으므로 한 화면에 들어오는 몇 건만 비교하는 TC에 쓴다.
+     * 기록 행의 문장을 위에서 아래 순서로 돌려준다. 행의 화면 y좌표로 순서를 정한다.
+     *
+     * <p>기록 탭 위쪽에 평균·추이 카드가 있어 몇 건만 있어도 아래 행이 화면 밖에 걸린다. 화면 밖 행은 y좌표가 0으로 읽혀
+     * 순서가 틀어지므로, 화면 밖 행이 있으면 그 행이 보이게 스크롤한 뒤 다시 읽는다. 한 화면에 다 들어오는 몇 건만 비교하는
+     * TC에 쓴다(스크롤 후에도 화면에 없는 행은 빠진다).</p>
      */
     public List<String> historySentencesInOrder() {
-        Map<Integer, String> byTop = new TreeMap<>();
-        for (WebElement text : driver.findElements(Ui.staticTexts(driver))) {
-            try {
-                Matcher row = HISTORY_ROW.matcher(Ui.labelOf(driver, text));
-                if (row.find()) {
-                    byTop.put(text.getRect().getY(), row.group(2));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Map<Integer, String> byTop = new TreeMap<>();
+            String hiddenRow = null;
+            for (WebElement text : driver.findElements(Ui.staticTexts(driver))) {
+                try {
+                    String label = Ui.labelOf(driver, text);
+                    Matcher row = HISTORY_ROW.matcher(label);
+                    if (!row.find()) {
+                        continue;
+                    }
+                    if (text.isDisplayed()) {
+                        byTop.put(text.getRect().getY(), row.group(2));
+                    } else if (hiddenRow == null) {
+                        hiddenRow = label;
+                    }
+                } catch (StaleElementReferenceException redrawn) {
+                    // 배너 광고처럼 읽는 사이 다시 그려진 요소다. 기록 행은 목록을 받은 뒤 바뀌지 않으므로 건너뛴다
                 }
-            } catch (StaleElementReferenceException redrawn) {
-                // 배너 광고처럼 읽는 사이 다시 그려진 요소다. 기록 행은 목록을 받은 뒤 바뀌지 않으므로 건너뛴다
             }
+            if (hiddenRow == null) {
+                return new ArrayList<>(byTop.values());
+            }
+            Ui.scrollIntoView(driver, Ui.text(hiddenRow), Ui.Scroll.TOWARD_BOTTOM);
         }
-        return new ArrayList<>(byTop.values());
+        throw new IllegalStateException("스크롤해도 기록 행이 모두 화면에 들어오지 않는다");
     }
 
     /**
@@ -81,6 +99,21 @@ public class ReviewPage {
     public String progressSummary() {
         List<WebElement> cards = driver.findElements(Ui.textContaining(driver, PROGRESS_CHART));
         return cards.isEmpty() ? "" : Ui.labelOf(driver, cards.get(0));
+    }
+
+    /**
+     * 평균 점수 카드의 접근성 문장. 예: "Average score 75 across 3 tries. Up 5 from last week. Accuracy 75, Fluency 75,
+     * Full sentence 75." 카드는 서버 요약을 받은 뒤 그려지므로 잠시 기다리고, 끝내 없으면(기록 0건·요약 실패) 빈 문자열이다.
+     */
+    public String averageSummary() {
+        try {
+            return wait.until(d -> {
+                List<WebElement> cards = d.findElements(Ui.textStartingWith(driver, AVERAGE_CARD_PREFIX));
+                return cards.isEmpty() ? null : Ui.labelOf(driver, cards.get(0));
+            });
+        } catch (TimeoutException absent) {
+            return "";
+        }
     }
 
     /** 문장이 sentence인 기록 행을 눌러 기록 상세를 연다. */
