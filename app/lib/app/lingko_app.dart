@@ -805,6 +805,20 @@ class _LingKoShellState extends State<LingKoShell> {
       loadPracticeQuota(authSession),
     ]);
     await Future.wait([loadWeakSounds(), loadSavedSentenceIds()]);
+    _preloadRewardAdIfUseful();
+  }
+
+  /// 기회가 최대가 아니면 광고 버튼이 보이므로, 누르기 전에 광고를 미리 불러 둔다(누른 뒤 대기를 줄임).
+  /// 최대면 버튼이 없어 불러 둘 이유가 없다. 실패는 서비스가 삼키고 다음 탭에서 다시 불러온다.
+  void _preloadRewardAdIfUseful() {
+    final quota = practiceQuota;
+    if (widget.onRequestPracticeReward != null ||
+        !widget.practiceRewardAdService.isConfigured ||
+        quota == null ||
+        quota.remainingPractices >= quota.freeLimit) {
+      return;
+    }
+    unawaited(widget.practiceRewardAdService.preload());
   }
 
   /// 약관·처리방침 전문 열기 요청을 처리한다. 가입 동의 화면과 Profile 설정이 함께 쓴다.
@@ -932,6 +946,9 @@ class _LingKoShellState extends State<LingKoShell> {
         return;
       }
 
+      // 서버 보상 세션 생성과 광고 불러오기를 동시에 진행한다. 미리 불러 둔 광고가 있으면 preload는 바로 끝나고,
+      // 없으면 세션을 만드는 동안 광고를 받아 두어 탭 후 대기를 줄인다(show가 이 load를 이어받는다)
+      unawaited(widget.practiceRewardAdService.preload());
       final session = await widget.authService.runAuthenticated(
         (accessToken) => widget.practiceQuotaApi.createAdRewardSession(
           accessToken: accessToken,
@@ -953,6 +970,18 @@ class _LingKoShellState extends State<LingKoShell> {
         if (status.status == AdRewardStatus.completed) {
           if (mounted) {
             await loadPracticeQuota();
+          }
+          // credited=false: 서버가 SSV를 받았지만 그사이 자연 충전으로 이미 최대(5회)라 정책대로 지급하지 않았다.
+          // 광고를 끝까지 봤는데 아무 반응이 없으면 보상이 사라졌다고 여기므로 이유를 알린다. null(구버전 서버)은 지급으로 본다
+          if (status.credited == false && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                key: ValueKey('practice-reward-not-credited-snackbar'),
+                content: Text(
+                  'You already have the maximum practices, so none was added.',
+                ),
+              ),
+            );
           }
           return;
         }

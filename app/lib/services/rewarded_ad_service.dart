@@ -66,6 +66,10 @@ class RewardedAdConfiguration {
 abstract interface class PracticeRewardAdService {
   bool get isConfigured;
 
+  /// 다음 [show]가 기다리지 않도록 광고 한 편을 미리 불러 둔다. 이미 불러 뒀거나 불러오는 중이면 아무것도 하지 않는다.
+  /// 실패는 삼키고(다음 [show]가 그 자리에서 다시 불러온다) 화면 흐름을 막지 않는다.
+  Future<void> preload();
+
   Future<RewardedAdResult> show({required String customData});
 }
 
@@ -74,14 +78,16 @@ abstract interface class RewardedAdGateway {
   /// testDeviceId가 있을 때만 해당 기기의 운영 Ad Unit 요청을 test mode로 보낸다.
   Future<void> initialize({String? testDeviceId});
 
-  Future<RewardedAdPresentation> load({
-    required String adUnitId,
-    required String customData,
-  });
+  /// 광고 한 편을 불러온다. 서버 검증용 customData는 불러온 뒤 [RewardedAdPresentation.setCustomData]로 넣는다.
+  /// 보상 세션은 사용자가 버튼을 누른 뒤에야 만들어지므로, 미리 불러온 광고에 나중에 붙일 수 있어야 한다.
+  Future<RewardedAdPresentation> load({required String adUnitId});
 }
 
 /// 한 번만 표시할 수 있는 RewardedAd의 수명주기다.
 abstract interface class RewardedAdPresentation {
+  /// Google SSV callback이 인증 사용자 보상 세션을 찾도록 show 전에 반드시 설정한다.
+  Future<void> setCustomData(String customData);
+
   Future<RewardedAdResult> show();
 
   void dispose();
@@ -94,8 +100,13 @@ class GooglePracticeRewardAdService implements PracticeRewardAdService {
     RewardedAdPlatform? platform,
     RewardedAdGateway? gateway,
     this.testDeviceId = const String.fromEnvironment('ADMOB_TEST_DEVICE_ID'),
+    DateTime Function()? now,
   }) : platform = platform ?? _currentPlatform(),
-       gateway = gateway ?? GoogleMobileAdsRewardedAdGateway();
+       gateway = gateway ?? GoogleMobileAdsRewardedAdGateway(),
+       _now = now ?? DateTime.now;
+
+  // AdMob 보상형 광고는 불러온 뒤 1시간이 지나면 보여 줄 수 없다. 경계에서 실패하지 않게 여유를 두고 새로 불러온다
+  static const _preloadedAdLifetime = Duration(minutes: 50);
 
   final RewardedAdConfiguration configuration;
   final RewardedAdPlatform platform;
@@ -103,11 +114,34 @@ class GooglePracticeRewardAdService implements PracticeRewardAdService {
   // Google SDK가 출력한 test device ID는 보상 세션과 무관한 공개 요청 설정이다.
   // 소스에 기기 식별자를 남기지 않고 로컬 빌드에서만 dart-define으로 주입한다.
   final String testDeviceId;
+  final DateTime Function() _now;
   Future<void>? _initialization;
+
+  /// 미리 불러 둔 광고(불러오는 중 포함). null이면 미리 불러 둔 것이 없다. 실패한 load는 null로 되돌린다.
+  Future<_LoadedRewardedAd>? _preloaded;
 
   @override
   bool get isConfigured => configuration.isConfiguredFor(platform);
 
+  @override
+  Future<void> preload() async {
+    final adUnitId = configuration.adUnitIdFor(platform);
+    if (adUnitId == null || _preloaded != null) {
+      return;
+    }
+    final pending = _load(adUnitId);
+    _preloaded = pending;
+    try {
+      await pending;
+    } catch (_) {
+      // 미리 불러오기 실패는 사용자에게 알리지 않는다. 다음 show가 그 자리에서 다시 불러와 원래 오류를 드러낸다
+      if (identical(_preloaded, pending)) {
+        _preloaded = null;
+      }
+    }
+  }
+
+  /// 미리 불러 둔 광고가 있으면 그것을, 없거나 만료가 가까우면 새로 불러 보여 준다. 끝나면 다음 광고를 미리 불러 둔다.
   @override
   Future<RewardedAdResult> show({required String customData}) async {
     final adUnitId = configuration.adUnitIdFor(platform);
@@ -115,16 +149,42 @@ class GooglePracticeRewardAdService implements PracticeRewardAdService {
       throw const RewardedAdNotConfigured();
     }
 
-    await _ensureInitialized();
-    final presentation = await gateway.load(
-      adUnitId: adUnitId,
-      customData: customData,
-    );
+    final pending = _preloaded;
+    _preloaded = null;
+    var loaded = await _takePreloaded(pending) ?? await _load(adUnitId);
+    if (_now().difference(loaded.loadedAt) >= _preloadedAdLifetime) {
+      loaded.presentation.dispose();
+      loaded = await _load(adUnitId);
+    }
+    final presentation = loaded.presentation;
     try {
+      await presentation.setCustomData(customData);
       return await presentation.show();
     } finally {
       presentation.dispose();
+      // 광고 한 편은 한 번만 보여 줄 수 있으므로 다음 탭을 위해 바로 다음 광고를 불러 둔다
+      unawaited(preload());
     }
+  }
+
+  /// 미리 불러오기가 실패했으면 null을 돌려 show가 새로 불러오게 한다.
+  Future<_LoadedRewardedAd?> _takePreloaded(
+    Future<_LoadedRewardedAd>? pending,
+  ) async {
+    if (pending == null) {
+      return null;
+    }
+    try {
+      return await pending;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<_LoadedRewardedAd> _load(String adUnitId) async {
+    await _ensureInitialized();
+    final presentation = await gateway.load(adUnitId: adUnitId);
+    return _LoadedRewardedAd(presentation, _now());
   }
 
   Future<void> _ensureInitialized() async {
@@ -157,6 +217,14 @@ class GooglePracticeRewardAdService implements PracticeRewardAdService {
   }
 }
 
+/// 불러온 광고와 불러온 시각. 시각으로 만료(1시간)가 가까운지 판단한다.
+class _LoadedRewardedAd {
+  const _LoadedRewardedAd(this.presentation, this.loadedAt);
+
+  final RewardedAdPresentation presentation;
+  final DateTime loadedAt;
+}
+
 /// UMP 개인정보 선택을 갱신한 뒤 Google Mobile Ads SDK를 초기화한다.
 class GoogleMobileAdsRewardedAdGateway implements RewardedAdGateway {
   GoogleMobileAdsRewardedAdGateway({AdvertisingPrivacyService? privacyService})
@@ -176,20 +244,13 @@ class GoogleMobileAdsRewardedAdGateway implements RewardedAdGateway {
   }
 
   @override
-  Future<RewardedAdPresentation> load({
-    required String adUnitId,
-    required String customData,
-  }) {
+  Future<RewardedAdPresentation> load({required String adUnitId}) {
     final loaded = Completer<RewardedAdPresentation>();
     RewardedAd.load(
       adUnitId: adUnitId,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
-          // Google SSV callback이 인증 사용자 세션을 찾을 수 있도록 show 전에 설정한다.
-          ad.setServerSideOptions(
-            ServerSideVerificationOptions(customData: customData),
-          );
           loaded.complete(_GoogleRewardedAdPresentation(ad));
         },
         onAdFailedToLoad:
@@ -207,6 +268,14 @@ class _GoogleRewardedAdPresentation implements RewardedAdPresentation {
 
   final RewardedAd ad;
   bool _didShow = false;
+
+  @override
+  Future<void> setCustomData(String customData) {
+    // 미리 불러온 광고에도 show 직전에 보상 세션 token을 붙여 Google SSV callback이 사용자 세션을 찾게 한다
+    return ad.setServerSideOptions(
+      ServerSideVerificationOptions(customData: customData),
+    );
+  }
 
   @override
   Future<RewardedAdResult> show() {

@@ -388,6 +388,9 @@ class FakePracticeQuotaApi implements PracticeQuotaApi {
   String? lastSessionToken;
   int sessionStatusFetchCount = 0;
 
+  /// 완료 응답의 credited 값. false면 SSV는 받았지만 최대 횟수라 지급하지 않은 경우다.
+  bool sessionCredited = true;
+
   /// SSV callback 지연을 재현할 때 pending으로 바꾼다. 기본값은 즉시 지급 완료다.
   AdRewardStatus sessionStatus = AdRewardStatus.completed;
 
@@ -432,9 +435,9 @@ class FakePracticeQuotaApi implements PracticeQuotaApi {
       return AdRewardSessionStatus(status: sessionStatus, credited: null);
     }
     quota = rewardQuota ?? quota;
-    return const AdRewardSessionStatus(
+    return AdRewardSessionStatus(
       status: AdRewardStatus.completed,
-      credited: true,
+      credited: sessionCredited,
     );
   }
 }
@@ -452,6 +455,13 @@ class FakePracticeRewardAdService implements PracticeRewardAdService {
   final bool isConfigured;
 
   int showCount = 0;
+  int preloadCount = 0;
+
+  @override
+  Future<void> preload() async {
+    preloadCount++;
+  }
+
   String? lastCustomData;
 
   @override
@@ -2055,6 +2065,85 @@ void main() {
       expect(find.text('4/5'), findsOneWidget);
     },
   );
+
+  // 광고 버튼이 보이는(기회가 최대가 아닌) 홈에서는 누르기 전에 광고를 미리 불러 탭 후 대기를 줄인다.
+  testWidgets(
+    'Home preloads a reward ad only when practice energy is not full',
+    (WidgetTester tester) async {
+      final notFull = FakePracticeRewardAdService();
+      await tester.pumpWidget(
+        LingKoApp(
+          aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+          pronunciationApi: FakePronunciationApi(),
+          sentenceApi: FakeSentenceApi(),
+          evaluationApi: FakeEvaluationApi(),
+          practiceQuotaApi: FakePracticeQuotaApi(),
+          authService: FakeAppAuthService(restoreExistingSession: true),
+          audioRecorderService: FakeAudioRecorderService(),
+          practiceRewardAdService: notFull,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(notFull.preloadCount, 1);
+
+      final full = FakePracticeRewardAdService();
+      await tester.pumpWidget(
+        LingKoApp(
+          key: UniqueKey(),
+          aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+          pronunciationApi: FakePronunciationApi(),
+          sentenceApi: FakeSentenceApi(),
+          evaluationApi: FakeEvaluationApi(),
+          practiceQuotaApi: FakePracticeQuotaApi(
+            quota: const PracticeQuota(
+              date: '2026-06-17',
+              freeLimit: 5,
+              freeUsed: 0,
+              rewardedAvailable: 0,
+              remainingPractices: 5,
+              nextRefillAt: null,
+              serverTime: null,
+            ),
+          ),
+          authService: FakeAppAuthService(restoreExistingSession: true),
+          audioRecorderService: FakeAudioRecorderService(),
+          practiceRewardAdService: full,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(full.preloadCount, 0);
+    },
+  );
+
+  // 광고를 끝까지 봤지만 그사이 최대 횟수가 되어 서버가 지급하지 않았으면 조용히 끝내지 않고 이유를 알린다.
+  testWidgets('completed but uncredited reward explains the maximum', (
+    WidgetTester tester,
+  ) async {
+    final quotaApi = FakePracticeQuotaApi()..sessionCredited = false;
+    final adService = FakePracticeRewardAdService();
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: FakeEvaluationApi(),
+        practiceQuotaApi: quotaApi,
+        authService: FakeAppAuthService(restoreExistingSession: true),
+        audioRecorderService: FakeAudioRecorderService(),
+        practiceRewardAdService: adService,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('practice-energy-ad-button')));
+    await tester.pumpAndSettle();
+
+    expect(adService.showCount, 1);
+    expect(
+      find.byKey(const ValueKey('practice-reward-not-credited-snackbar')),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('delayed SSV confirmation tells the user the reward is pending', (
     WidgetTester tester,
