@@ -33,6 +33,24 @@ class _ProgressPanelState extends State<ProgressPanel> {
   Duration? _remainingTime;
   bool _reportedRefillDue = false;
 
+  /// 광고 보상 요청이 진행 중인지. 광고를 불러오는 몇 초 동안 눌렸다는 것을 보여 주고 중복 탭을 막는다.
+  bool _isRequestingAd = false;
+
+  Future<void> _requestAdReward() async {
+    final request = widget.onRequestAdReward;
+    if (request == null || _isRequestingAd) {
+      return;
+    }
+    setState(() => _isRequestingAd = true);
+    try {
+      await request();
+    } finally {
+      if (mounted) {
+        setState(() => _isRequestingAd = false);
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -96,6 +114,36 @@ class _ProgressPanelState extends State<ProgressPanel> {
     final safeRemaining = widget.remaining.clamp(0, safeLimit);
     final isMax = safeRemaining >= safeLimit;
 
+    // 남은 횟수와 충전까지 남은 시간(최대면 MAX). 최대가 아니면 광고 버튼 안에 들어간다
+    final energyText = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$safeRemaining/$safeLimit',
+          maxLines: 1,
+          style: TextStyle(
+            color: context.palette.textPrimary,
+            fontSize: 14,
+            height: 1,
+            fontWeight: FontWeight.w900,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          isMax ? 'MAX' : _countdownLabel(),
+          style: TextStyle(
+            color: context.palette.primaryDark,
+            fontSize: 10.5,
+            height: 1,
+            fontWeight: FontWeight.w900,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+
     return Align(
       key: const ValueKey('practice-energy-alignment-frame'),
       alignment: Alignment.centerRight,
@@ -143,62 +191,67 @@ class _ProgressPanelState extends State<ProgressPanel> {
                   ),
                 ),
                 const SizedBox(width: 7),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '$safeRemaining/$safeLimit',
-                      maxLines: 1,
-                      style: TextStyle(
-                        color: context.palette.textPrimary,
-                        fontSize: 14,
-                        height: 1,
-                        fontWeight: FontWeight.w900,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      isMax ? 'MAX' : _countdownLabel(),
-                      style: TextStyle(
-                        color: context.palette.primaryDark,
-                        fontSize: 10.5,
-                        height: 1,
-                        fontWeight: FontWeight.w900,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
+                if (isMax) energyText,
                 if (!isMax)
+                  // 남은 횟수·충전 시간과 '+'를 한 버튼으로 묶는다. '+'(보이는 원 26px)만 누를 수 있으면 작아서 놓치기
+                  // 쉽고, 캡슐이 좁은 화면에서 FittedBox로 줄어들 때 터치 영역도 같이 줄어든다. 묶으면 줄어들어도
+                  // 캡슐 높이 전체와 숫자 폭만큼 넓게 남는다. 마이크 아이콘 쪽은 기회 표시로 남겨 둔다.
                   Semantics(
                     button: true,
-                    label: 'Add one practice',
+                    label: _isRequestingAd ? 'Loading ad' : 'Add one practice',
+                    excludeSemantics: true,
                     child: InkWell(
                       key: const ValueKey('practice-energy-ad-button'),
-                      onTap: widget.onRequestAdReward,
+                      onTap:
+                          widget.onRequestAdReward == null
+                              ? null
+                              : _requestAdReward,
                       borderRadius: BorderRadius.circular(AppSizes.pillRadius),
-                      child: SizedBox.square(
-                        // 보이는 원은 compact하게 유지하되 touch target은 44px로 보존한다.
-                        dimension: 44,
-                        child: Center(
-                          child: Container(
-                            width: 26,
-                            height: 26,
-                            decoration: BoxDecoration(
-                              color: context.palette.softBlue,
-                              shape: BoxShape.circle,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            energyText,
+                            const SizedBox(width: 4),
+                            SizedBox.square(
+                              dimension: 40,
+                              child: Center(
+                                child: Container(
+                                  width: 26,
+                                  height: 26,
+                                  decoration: BoxDecoration(
+                                    color: context.palette.softBlue,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child:
+                                      _isRequestingAd
+                                          // 광고를 불러오는 동안 '+' 자리에 진행 표시를 둬 탭이 받아들여졌음을 바로 알린다
+                                          ? Padding(
+                                            key: const ValueKey(
+                                              'practice-energy-ad-loading',
+                                            ),
+                                            padding: const EdgeInsets.all(6),
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color:
+                                                  context.palette.primaryDark,
+                                            ),
+                                          )
+                                          : Icon(
+                                            Icons.add_rounded,
+                                            color:
+                                                widget.onRequestAdReward == null
+                                                    ? context.palette.textMuted
+                                                    : context
+                                                        .palette
+                                                        .primaryDark,
+                                            size: 17,
+                                          ),
+                                ),
+                              ),
                             ),
-                            child: Icon(
-                              Icons.add_rounded,
-                              color:
-                                  widget.onRequestAdReward == null
-                                      ? context.palette.textMuted
-                                      : context.palette.primaryDark,
-                              size: 17,
-                            ),
-                          ),
+                          ],
                         ),
                       ),
                     ),
