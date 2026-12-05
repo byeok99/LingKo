@@ -1,6 +1,7 @@
 package com.lingko.lingko.api.evaluation;
 
 import com.lingko.lingko.api.evaluation.dto.PracticeHistoryResponse;
+import com.lingko.lingko.api.evaluation.dto.PracticeSummaryResponse;
 import com.lingko.lingko.api.evaluation.dto.WeakSoundListResponse;
 import com.lingko.lingko.api.evaluation.dto.SoundDetailResponse;
 import com.lingko.lingko.core.domain.evaluation.service.EvaluationHistoryService;
@@ -44,6 +45,15 @@ public class EvaluationHistoryController {
                 page,
                 size
         );
+    }
+
+    /**
+     * 활성 Bearer 세션 사용자의 전체 기록 평균 점수와 최근 7일·직전 7일 평균을 반환한다(기록 탭 요약 카드).
+     * 기록이 없으면 totalPractices 0과 null 평균이다.
+     */
+    @GetMapping("/me/summary")
+    public PracticeSummaryResponse getMyPracticeSummary(@AuthenticationPrincipal Long userId) {
+        return historyService.summarize(userId);
     }
 
     /**

@@ -1,5 +1,8 @@
 package com.lingko.lingko.core.domain.evaluation.service;
 
+import com.lingko.lingko.api.evaluation.dto.PracticeSummaryResponse;
+import com.lingko.lingko.core.domain.evaluation.repository.EvaluationPeriodAggregate;
+import com.lingko.lingko.core.domain.evaluation.repository.EvaluationScoreAggregate;
 import com.lingko.lingko.api.evaluation.dto.PracticeHistoryCharacterResponse;
 import com.lingko.lingko.api.evaluation.dto.PracticeHistoryItemResponse;
 import com.lingko.lingko.api.evaluation.dto.PracticeHistoryResponse;
@@ -18,6 +21,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
 
@@ -30,7 +37,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class EvaluationHistoryService {
 
+    // 지난주 대비를 보는 기간. 달력 주가 아니라 지금부터 거꾸로 센 7×24시간이라 요일·시간대와 관계없이 같은 길이다
+    private static final Duration SUMMARY_WINDOW = Duration.ofDays(7);
+
     private final EvaluationLogRepository evaluationLogRepository;
+    private final Clock clock;
 
     @Transactional(readOnly = true)
     public PracticeHistoryResponse findHistory(Long userIdx, int page, int size) {
@@ -61,6 +72,46 @@ public class EvaluationHistoryService {
                 .hasNext(resultPage.hasNext())
                 .bestScore(evaluationLogRepository.findBestScoreByUserIdx(userIdx))
                 .build();
+    }
+
+    /**
+     * 사용자 전체 기록의 평균 점수와 최근 7일·직전 7일 평균을 집계한다.
+     *
+     * <p>기록 목록은 page 단위(최대 50건)라 앱이 평균을 내면 기록이 많을수록 틀리므로 서버가 전체 기록으로 계산한다.
+     * 기간 경계는 EvaluationLog.createdAt과 같은 서버 기본 시간대의 지금 시각에서 거꾸로 센다(createdAt이 그 시간대 LocalDateTime이다).
+     * 기록이 없거나 기간 기록이 없으면 해당 평균은 null이다(0점으로 채우지 않는다).</p>
+     */
+    @Transactional(readOnly = true)
+    public PracticeSummaryResponse summarize(Long userIdx) {
+        if (userIdx == null || userIdx < 1) {
+            throw new IllegalArgumentException("userId must be positive");
+        }
+        EvaluationScoreAggregate overall = evaluationLogRepository.aggregateScores(userIdx);
+        LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneId.systemDefault()));
+        LocalDateTime recentStart = now.minus(SUMMARY_WINDOW);
+        EvaluationPeriodAggregate recent = evaluationLogRepository.aggregatePeriod(userIdx, recentStart, now.plusSeconds(1));
+        EvaluationPeriodAggregate previous =
+                evaluationLogRepository.aggregatePeriod(userIdx, recentStart.minus(SUMMARY_WINDOW), recentStart);
+
+        return new PracticeSummaryResponse(
+                countOf(overall.count()),
+                rounded(overall.averageScore()),
+                rounded(overall.averageAccuracy()),
+                rounded(overall.averageFluency()),
+                rounded(overall.averageCompleteness()),
+                countOf(recent.count()),
+                rounded(recent.averageScore()),
+                rounded(previous.averageScore())
+        );
+    }
+
+    private static long countOf(Long count) {
+        return count == null ? 0 : count;
+    }
+
+    // 점수 화면은 정수만 보여 준다. 평균이 없으면 null을 그대로 넘겨 "기록 없음"을 0점과 구분한다
+    private static Integer rounded(Double average) {
+        return average == null ? null : (int) Math.round(average);
     }
 
     private PracticeHistoryItemResponse toItem(EvaluationLog log) {

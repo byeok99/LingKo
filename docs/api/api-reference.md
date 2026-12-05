@@ -411,6 +411,28 @@ Authorization: Bearer <access-token>
 
 각 `items[]`는 평가 당시 저장한 `words[]`와 그 하위 `syllables[]`를 반환합니다. `createdAt`은 `"2026-06-26T06:00:00Z"`처럼 UTC 시점이며, 앱은 기기 시간으로 바꿔 표시합니다. `romanizedPronunciation`은 저장된 표준 발음 snapshot에서 조회 시점에 파생합니다. 신규 기록은 단어 점수를 snapshot으로 보존하며, 단어 snapshot이 없는 과거 기록은 표준 발음의 공백과 저장된 음절 순서로 점수 없는 그룹을 복원합니다.
 
+### `GET /api/evaluations/me/summary`
+
+인증 필요. 기록 탭 맨 위 요약 카드에 쓰는 **전체 기록 평균 점수**와 최근 7일·직전 7일 평균을 반환합니다. 기록 목록은 page 단위(최대 50건)라 앱이 평균을 내면 기록이 많을수록 틀리므로 서버가 전체 기록으로 집계합니다.
+
+```json
+{
+  "totalPractices": 12,
+  "averageScore": 78,
+  "averageAccuracy": 80,
+  "averageFluency": 75,
+  "averageCompleteness": 79,
+  "recentPractices": 3,
+  "recentAverage": 83,
+  "previousAverage": null
+}
+```
+
+- 점수는 모두 반올림한 0~100 정수입니다. `averageCompleteness`는 앱에서 'Full sentence'로 표시합니다.
+- 평균이 `null`이면 0점이 아니라 **계산할 기록이 없다**는 뜻입니다. 기록이 없으면 `totalPractices`가 0이고 평균은 모두 `null`입니다.
+- 세부 점수 평균(`averageAccuracy`·`averageFluency`·`averageCompleteness`)은 세부 점수가 저장되지 않은 과거 기록을 빼고 계산합니다.
+- `recentAverage`는 지금부터 거꾸로 7×24시간, `previousAverage`는 그 직전 7×24시간 기록의 종합 점수 평균입니다. 달력 주가 아니라 요일·시간대와 관계없이 같은 길이입니다. 앱은 두 값이 모두 있을 때만 "지난주 대비" 변화를 보여 줍니다.
+
 ### `GET /api/evaluations/me/weak-sounds`
 
 인증 필요. 반복해서 틀리는 **음절**을 평균 점수가 낮은 순으로 반환합니다.

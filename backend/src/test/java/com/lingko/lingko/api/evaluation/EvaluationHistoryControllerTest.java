@@ -3,6 +3,7 @@ package com.lingko.lingko.api.evaluation;
 import com.lingko.lingko.api.evaluation.dto.PracticeHistoryItemResponse;
 import com.lingko.lingko.api.evaluation.dto.PracticeHistoryResponse;
 import com.lingko.lingko.api.evaluation.dto.PracticeResultResponse;
+import com.lingko.lingko.api.evaluation.dto.PracticeSummaryResponse;
 import com.lingko.lingko.core.domain.auth.exception.AuthException;
 import com.lingko.lingko.core.domain.auth.service.ActiveSessionAuthenticator;
 import com.lingko.lingko.core.domain.evaluation.service.EvaluationHistoryService;
@@ -19,6 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.Instant;
 import java.util.List;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -94,6 +96,36 @@ class EvaluationHistoryControllerTest {
                 .andExpect(jsonPath("$.totalItems").value(1))
                 .andExpect(jsonPath("$.hasNext").value(false))
                 .andExpect(jsonPath("$.bestScore").value(82));
+    }
+
+    @Test
+    @DisplayName("GET /api/evaluations/me/summary는 JWT principal 기준 평균 점수 요약을 반환하고, 기록 없는 평균은 null로 둔다")
+    void getMyPracticeSummary() throws Exception {
+        // Given: 직전 7일 기록이 없어 previousAverage가 null인 사용자
+        when(activeSessionAuthenticator.authenticateBearer("Bearer valid-access-token")).thenReturn(7L);
+        when(historyService.summarize(7L)).thenReturn(new PracticeSummaryResponse(12, 78, 80, 75, 79, 3, 83, null));
+
+        // When & Then
+        mockMvc.perform(get("/api/evaluations/me/summary")
+                        .header("Authorization", "Bearer valid-access-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalPractices").value(12))
+                .andExpect(jsonPath("$.averageScore").value(78))
+                .andExpect(jsonPath("$.averageAccuracy").value(80))
+                .andExpect(jsonPath("$.averageFluency").value(75))
+                .andExpect(jsonPath("$.averageCompleteness").value(79))
+                .andExpect(jsonPath("$.recentPractices").value(3))
+                .andExpect(jsonPath("$.recentAverage").value(83))
+                // 앱은 null을 "지난주 기록 없음"으로 읽고 비교를 숨긴다. 0으로 바뀌면 지난주 0점으로 오해한다
+                .andExpect(jsonPath("$.previousAverage").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("평균 점수 요약도 Authorization bearer token이 필요하다")
+    void summaryRequiresAuthorization() throws Exception {
+        mockMvc.perform(get("/api/evaluations/me/summary"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_FAILED"));
     }
 
     @Test
