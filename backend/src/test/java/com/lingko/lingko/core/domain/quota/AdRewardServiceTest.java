@@ -3,6 +3,7 @@ package com.lingko.lingko.core.domain.quota;
 import com.lingko.lingko.api.quota.dto.AdRewardSessionResponse;
 import com.lingko.lingko.core.config.AdMobSsvSettings;
 import com.lingko.lingko.core.domain.quota.entity.AdRewardSessionStatus;
+import com.lingko.lingko.core.domain.quota.exception.AdMobSsvVerificationException;
 import com.lingko.lingko.core.domain.quota.exception.AdRewardUnavailableException;
 import com.lingko.lingko.core.domain.quota.repository.AdRewardReceiptRepository;
 import com.lingko.lingko.core.domain.quota.repository.AdRewardSessionRepository;
@@ -12,6 +13,9 @@ import com.lingko.lingko.core.domain.quota.service.PracticeQuotaService;
 import com.lingko.lingko.core.domain.quota.service.VerifiedAdRewardCallback;
 import com.lingko.lingko.core.domain.user.entity.User;
 import com.lingko.lingko.core.domain.user.repository.UserRepository;
+import jakarta.persistence.EntityManager;
+import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +43,7 @@ class AdRewardServiceTest {
     @Autowired private AdRewardSessionRepository sessionRepository;
     @Autowired private AdRewardReceiptRepository receiptRepository;
     @Autowired private DailyPracticeQuotaRepository quotaRepository;
+    @Autowired private EntityManager entityManager;
 
     @Test
     @DisplayName("signed callback이 session token과 정책에 맞으면 1회 지급하고 완료 상태가 된다")
@@ -135,6 +140,53 @@ class AdRewardServiceTest {
         assertThatThrownBy(() -> rewardService.createSession(user.getUserIdx()))
                 .isInstanceOf(AdRewardUnavailableException.class);
         assertThat(sessionRepository.count()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("Google 서명이 맞아도 허용하지 않은 광고 단위·보상 수량·보상 이름이면 지급하지 않고 거절한다")
+    void rejectsCallbackOutsideRewardPolicy() {
+        // Given
+        User user = saveUser();
+        completePractice(user.getUserIdx());
+        String token = rewardService.createSession(user.getUserIdx()).sessionToken();
+
+        // When & Then: 다른 앱의 광고 단위, 보상 2회, 다른 보상 이름은 서명과 별개로 LingKo 정책 위반이다
+        assertThatThrownBy(() -> rewardService.processVerifiedCallback(new VerifiedAdRewardCallback(
+                "9999999999", token, 1, "pronunciation_chance", 1786500000000L, "transaction-unit")))
+                .isInstanceOf(AdMobSsvVerificationException.class);
+        assertThatThrownBy(() -> rewardService.processVerifiedCallback(new VerifiedAdRewardCallback(
+                "3927267131", token, 2, "pronunciation_chance", 1786500000000L, "transaction-amount")))
+                .isInstanceOf(AdMobSsvVerificationException.class);
+        assertThatThrownBy(() -> rewardService.processVerifiedCallback(new VerifiedAdRewardCallback(
+                "3927267131", token, 1, "coins", 1786500000000L, "transaction-item")))
+                .isInstanceOf(AdMobSsvVerificationException.class);
+
+        assertThat(quotaService.getTodayQuota(user.getUserIdx()).remainingPractices()).isEqualTo(4);
+        assertThat(receiptRepository.count()).isZero();
+        assertThat(rewardService.getSessionStatus(user.getUserIdx(), token).status())
+                .isEqualTo(AdRewardSessionStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("만료된 세션에 늦게 온 callback은 지급하지 않고 세션을 만료 상태로 둔다")
+    void doesNotGrantCallbackForExpiredSession() {
+        // Given: 세션 유효 시간(기본 15분)이 지난 상태
+        User user = saveUser();
+        completePractice(user.getUserIdx());
+        String token = rewardService.createSession(user.getUserIdx()).sessionToken();
+        entityManager.createQuery("update AdRewardSession s set s.expiresAt = :past")
+                .setParameter("past", Instant.now().minus(Duration.ofMinutes(1)))
+                .executeUpdate();
+        entityManager.clear();
+
+        // When
+        rewardService.processVerifiedCallback(callback(token, "transaction-late"));
+
+        // Then
+        assertThat(quotaService.getTodayQuota(user.getUserIdx()).remainingPractices()).isEqualTo(4);
+        assertThat(receiptRepository.count()).isZero();
+        assertThat(rewardService.getSessionStatus(user.getUserIdx(), token).status())
+                .isEqualTo(AdRewardSessionStatus.EXPIRED);
     }
 
     private VerifiedAdRewardCallback callback(String token, String transactionId) {
