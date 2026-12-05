@@ -23,6 +23,21 @@ from datetime import datetime
 from e2e_to_notion import KST, notion, text
 
 DEFECT_DB = "422fefeaacbb81048edcc4b29e39c8dc"
+# Notion Defect DB 속성 이름. Notion API는 이름으로 속성을 찾으므로, DB에서 이름을 바꾸면 여기도 같이 바꾼다.
+# 실행 전에 check_schema()가 DB와 대조해 하나라도 없으면 등록하지 않고 오류를 남긴다(이름이 어긋나면 API가 400으로 거부한다)
+PROP = {
+    "title": "결함",
+    "status": "상태",
+    "priority": "우선순위",
+    "severity": "심각도",
+    "found_by": "발견 경로",
+    "reported_at": "보고일",
+    "environment": "환경",
+    "steps": "재현 절차",
+    "expected": "기대 결과",
+    "actual": "실제 결과",
+    "evidence": "증거 자료",
+}
 # 이 상태의 Defect가 있으면 아직 처리 중인 같은 실패로 본다
 OPEN_STATUSES = ("Open", "In Progress", "Retest")
 STEPS = """1. Backend를 local,e2e 프로필로 실행한다(평가 worker 같은 프로세스).
@@ -56,18 +71,24 @@ def build_properties(failures, args, now):
         f" · {args.context} · commit {short_sha(args.sha)}"
     )
     return {
-        "Defect": {"title": text(title)},
-        "Status": {"select": {"name": "Open"}},
-        "Priority": {"select": {"name": "High"}},
-        "Severity": {"select": {"name": "Major"}},
-        "발견 경로": {"select": {"name": "자동화 실행"}},
-        "Reported At": {"date": {"start": now.isoformat(timespec="seconds")}},
-        "Environment": {"rich_text": text(environment)},
-        "Steps to Reproduce": {"rich_text": text(STEPS)},
-        "Expected Result": {"rich_text": text(expected)},
-        "Actual Result": {"rich_text": text(actual)},
-        "Evidence": {"url": args.run_url or None},
+        PROP["title"]: {"title": text(title)},
+        PROP["status"]: {"select": {"name": "Open"}},
+        PROP["priority"]: {"select": {"name": "High"}},
+        PROP["severity"]: {"select": {"name": "Major"}},
+        PROP["found_by"]: {"select": {"name": "자동화 실행"}},
+        PROP["reported_at"]: {"date": {"start": now.isoformat(timespec="seconds")}},
+        PROP["environment"]: {"rich_text": text(environment)},
+        PROP["steps"]: {"rich_text": text(STEPS)},
+        PROP["expected"]: {"rich_text": text(expected)},
+        PROP["actual"]: {"rich_text": text(actual)},
+        PROP["evidence"]: {"url": args.run_url or None},
     }
+
+
+def missing_properties(database):
+    """Defect DB 응답에 없는 속성 이름 목록. 비어 있으면 스크립트와 DB 이름이 맞는다."""
+    actual = set(database.get("properties", {}))
+    return sorted(name for name in PROP.values() if name not in actual)
 
 
 def existing_open_defect(sha):
@@ -75,9 +96,9 @@ def existing_open_defect(sha):
     body = {
         "filter": {
             "and": [
-                {"property": "Defect", "title": {"contains": f"@{short_sha(sha)}"}},
-                {"property": "Defect", "title": {"starts_with": "[E2E smoke]"}},
-                {"or": [{"property": "Status", "select": {"equals": s}} for s in OPEN_STATUSES]},
+                {"property": PROP["title"], "title": {"contains": f"@{short_sha(sha)}"}},
+                {"property": PROP["title"], "title": {"starts_with": "[E2E smoke]"}},
+                {"or": [{"property": PROP["status"], "select": {"equals": s}} for s in OPEN_STATUSES]},
             ]
         },
         "page_size": 1,
@@ -111,6 +132,13 @@ def main():
         # secret이 없는 환경(포크 PR 등)에서는 리포트만 건너뛴다. 테스트 실패는 이미 job 결과로 드러난다
         print("::warning::NOTION_TOKEN이 없어 Notion Defect 등록을 건너뜁니다.")
         return 0
+
+    missing = missing_properties(notion("GET", f"/databases/{DEFECT_DB}"))
+    if missing:
+        # continue-on-error라 CI 결과는 그대로지만, 실행 요약에 오류로 남겨 등록이 빠진 것을 알 수 있게 한다
+        print(f"::error::Notion Defect DB에 스크립트가 쓰는 속성이 없습니다: {', '.join(missing)}. "
+              "scripts/e2e_failure_to_notion.py의 PROP를 DB 이름에 맞추세요.")
+        return 1
 
     duplicate = existing_open_defect(args.sha)
     if duplicate:

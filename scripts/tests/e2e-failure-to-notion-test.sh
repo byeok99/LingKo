@@ -24,6 +24,17 @@ grep -q '\[E2E smoke\] EvaluationSmokeTest 실패 · PR #184 @2dac9ce' <<<"$out"
 grep -q 'TimeoutException: Daily' <<<"$out" || fail "실제 결과에 실패 메시지가 없다"
 grep -q '다른 테스트' <<<"$out" && fail "통과한 테스트가 리포트에 섞였다"
 grep -q '"자동화 실행"' <<<"$out" || fail "발견 경로가 자동화 실행이 아니다"
+for name in 결함 상태 우선순위 심각도 "발견 경로" 보고일 환경 "재현 절차" "기대 결과" "실제 결과" "증거 자료"; do
+  grep -q "\"$name\"" <<<"$out" || fail "Defect DB 속성 '$name'이 등록 내용에 없다"
+done
+
+# DB 속성 이름이 바뀌면 등록하지 않고 빠진 이름을 알려야 한다(조용히 400으로 실패하지 않게)
+missing=$(cd "$PROJECT_ROOT/scripts" && python3 -c '
+import e2e_failure_to_notion as m
+print(",".join(m.missing_properties({"properties": {name: {} for name in m.PROP.values() if name != "상태"}})))
+print(",".join(m.missing_properties({"properties": {name: {} for name in m.PROP.values()}})) or "none")
+')
+[[ "$missing" == $'상태\nnone' ]] || fail "속성 이름 대조 결과가 예상과 다르다: $missing"
 
 out=$(python3 "$SCRIPT" --results "$WORK/passed.jsonl" --context develop)
 grep -q 'FAILED 테스트가 없어' <<<"$out" || fail "실패가 없는데 리포트를 만들려 했다"
