@@ -5,6 +5,7 @@ import 'dart:io';
 
 import '../models/evaluation_job.dart';
 import '../models/practice_history.dart';
+import '../models/practice_summary.dart';
 import '../utils/practice_sentence_normalizer.dart';
 import 'api_client.dart';
 
@@ -41,6 +42,9 @@ abstract class EvaluationApi {
     int page = 0,
     int size = 10,
   });
+
+  /// 전체 연습 기록의 평균 점수 요약. 기록 목록과 따로 불러 실패해도 목록 표시는 막지 않는다.
+  Future<PracticeSummary> fetchSummary({required String accessToken});
 }
 
 /// Dart Io Evaluation Api 백엔드 요청·응답 매핑을 구현한다.
@@ -138,6 +142,17 @@ class DartIoEvaluationApi implements EvaluationApi {
     );
 
     return PracticeHistory.fromJson(json);
+  }
+
+  @override
+  Future<PracticeSummary> fetchSummary({required String accessToken}) async {
+    final json = await _client.getJson(
+      '/api/evaluations/me/summary',
+      const {},
+      {'Authorization': 'Bearer ${accessToken.trim()}'},
+    );
+
+    return PracticeSummary.fromJson(json);
   }
 }
 

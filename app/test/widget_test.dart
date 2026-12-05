@@ -21,6 +21,7 @@ import 'package:lingko_app/app/lingko_app.dart';
 import 'package:lingko_app/models/auth_session.dart';
 import 'package:lingko_app/models/evaluation_job.dart';
 import 'package:lingko_app/models/practice_history.dart';
+import 'package:lingko_app/models/practice_summary.dart';
 import 'package:lingko_app/models/practice_quota.dart';
 import 'package:lingko_app/models/ad_reward_session.dart';
 import 'package:lingko_app/models/practice_result.dart';
@@ -209,6 +210,10 @@ class FakeEvaluationApi implements EvaluationApi {
   int fetchedJobIndex = 0;
   Completer<PracticeHistory>? historyCompleter;
   int historyFetchCount = 0;
+
+  /// 평균 요약 응답. 기본 null이면 조회가 실패한 것으로 처리해 평균 카드가 보이지 않는다(기존 기록 화면 테스트를 그대로 유지).
+  PracticeSummary? summary;
+  int summaryFetchCount = 0;
   PracticeHistory history = PracticeHistory(
     items: [
       PracticeHistoryItem(
@@ -360,6 +365,16 @@ class FakeEvaluationApi implements EvaluationApi {
     }
 
     return history;
+  }
+
+  @override
+  Future<PracticeSummary> fetchSummary({required String accessToken}) async {
+    summaryFetchCount++;
+    final current = summary;
+    if (current == null) {
+      throw StateError('summary unavailable');
+    }
+    return current;
   }
 }
 
@@ -3071,6 +3086,140 @@ void main() {
     expect(find.text('/ 10 sec'), findsNothing);
 
     semantics.dispose();
+  });
+
+  // 기록 탭 맨 위에서 서버가 전체 기록으로 집계한 평균을 보여 준다. 목록은 최대 50건이라 앱이 평균을 내면 틀린다.
+  testWidgets('Review shows server average card with weekly change', (
+    WidgetTester tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final evaluationApi =
+        FakeEvaluationApi()
+          ..summary = const PracticeSummary(
+            totalPractices: 12,
+            averageScore: 78,
+            averageAccuracy: 80,
+            averageFluency: 75,
+            averageCompleteness: 79,
+            recentPractices: 3,
+            recentAverage: 83,
+            previousAverage: 78,
+          );
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: evaluationApi,
+        authService: FakeAppAuthService(restoreExistingSession: true),
+        audioRecorderService: FakeAudioRecorderService(),
+        advertisingPrivacyService: FakeAdvertisingPrivacyService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(_navigationLabel('Review'));
+    await tester.pumpAndSettle();
+
+    expect(evaluationApi.summaryFetchCount, 1);
+    final card = find.byKey(const ValueKey('review-average-card'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.text('YOUR AVERAGE · 12 TRIES')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('78')),
+      findsOneWidget,
+    );
+    expect(find.text('▲ +5 vs last week'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Average score 78 across 12 tries. Up 5 from last week. '
+        'Accuracy 80, Fluency 75, Full sentence 79.',
+      ),
+      findsOneWidget,
+    );
+    // 평균 카드는 기존 최근 추이 카드 위에 온다
+    expect(
+      tester.getBottomLeft(card).dy,
+      lessThanOrEqualTo(
+        tester.getTopLeft(find.text('YOUR PROGRESS · LAST 1 TRY')).dy,
+      ),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets(
+    'Review hides weekly change without last week and shows missing breakdown as dash',
+    (WidgetTester tester) async {
+      final evaluationApi =
+          FakeEvaluationApi()
+            ..summary = const PracticeSummary(
+              totalPractices: 1,
+              averageScore: 91,
+              averageAccuracy: null,
+              averageFluency: 88,
+              averageCompleteness: 90,
+              recentPractices: 1,
+              recentAverage: 91,
+              previousAverage: null,
+            );
+      await tester.pumpWidget(
+        LingKoApp(
+          aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+          pronunciationApi: FakePronunciationApi(),
+          sentenceApi: FakeSentenceApi(),
+          evaluationApi: evaluationApi,
+          authService: FakeAppAuthService(restoreExistingSession: true),
+          audioRecorderService: FakeAudioRecorderService(),
+          advertisingPrivacyService: FakeAdvertisingPrivacyService(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(_navigationLabel('Review'));
+      await tester.pumpAndSettle();
+
+      final card = find.byKey(const ValueKey('review-average-card'));
+      expect(
+        find.descendant(of: card, matching: find.text('YOUR AVERAGE · 1 TRY')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('review-average-change')), findsNothing);
+      // 세부 점수가 없는 기록만 있으면 0이 아니라 '—'다
+      expect(
+        find.descendant(of: card, matching: find.text('—')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('Review keeps history when average summary fails', (
+    WidgetTester tester,
+  ) async {
+    // FakeEvaluationApi.summary 기본값 null은 요약 조회 실패다
+    final evaluationApi = FakeEvaluationApi();
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: evaluationApi,
+        authService: FakeAppAuthService(restoreExistingSession: true),
+        audioRecorderService: FakeAudioRecorderService(),
+        advertisingPrivacyService: FakeAdvertisingPrivacyService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(_navigationLabel('Review'));
+    await tester.pumpAndSettle();
+
+    expect(evaluationApi.summaryFetchCount, 1);
+    expect(find.byKey(const ValueKey('review-average-card')), findsNothing);
+    expect(find.text('Recent history'), findsOneWidget);
+    expect(find.text('History is unavailable'), findsNothing);
   });
 
   testWidgets('Review shows recent practice history and opens retry', (
