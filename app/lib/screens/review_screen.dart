@@ -10,6 +10,7 @@ import '../models/auth_session.dart';
 import '../models/practice_history.dart';
 import '../models/practice_result.dart';
 import '../models/practice_sentence.dart';
+import '../models/practice_summary.dart';
 import '../services/app_auth_service.dart';
 import '../services/banner_ad_service.dart';
 import '../widgets/inline_banner_ad.dart';
@@ -43,6 +44,9 @@ class ReviewScreen extends StatefulWidget {
 
 class _ReviewScreenState extends State<ReviewScreen> {
   PracticeHistory? history;
+
+  /// 서버 평균 점수 요약. null이면 아직 못 받았거나 조회에 실패한 것이며, 이때는 평균 카드만 숨긴다.
+  PracticeSummary? summary;
   bool isLoading = true;
   String? errorText;
 
@@ -52,7 +56,30 @@ class _ReviewScreenState extends State<ReviewScreen> {
     loadHistory();
   }
 
+  /// 기록 목록과 평균 요약을 함께 다시 불러온다. 당겨서 새로고침도 이 함수를 쓴다.
   Future<void> loadHistory() async {
+    await Future.wait([_loadHistoryItems(), _loadSummary()]);
+  }
+
+  /// 평균 요약은 부가 정보라 실패해도 기록 목록·오류 안내를 바꾸지 않고 평균 카드만 숨긴다.
+  /// 세션 만료는 기록 목록 조회가 같은 이유로 처리하므로 여기서는 따로 알리지 않는다.
+  Future<void> _loadSummary() async {
+    try {
+      final nextSummary = await widget.authService.runAuthenticated(
+        (accessToken) =>
+            widget.evaluationApi.fetchSummary(accessToken: accessToken),
+      );
+      if (mounted) {
+        setState(() => summary = nextSummary);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => summary = null);
+      }
+    }
+  }
+
+  Future<void> _loadHistoryItems() async {
     setState(() {
       isLoading = true;
       errorText = null;
@@ -112,6 +139,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
               message: 'Complete a pronunciation evaluation to see it here.',
             )
           else ...[
+            if (summary != null && summary!.totalPractices > 0) ...[
+              _AverageScoreCard(summary: summary!),
+              const SizedBox(height: 12),
+            ],
             _ReviewSummary(history: history!),
             if (widget.bannerAdService.isConfiguredFor(
               AppBannerPlacement.review,
@@ -143,6 +174,160 @@ class _ReviewScreenState extends State<ReviewScreen> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 전체 기록 평균 점수 카드. 서버 집계(전체 평균·연습 횟수·지난주 대비·세부 평균)를 보여 준다.
+///
+/// 아래 "Your progress" 카드는 받아 온 최근 기록만으로 그린 추이라, 기록이 많은 사용자의 전체 평균은 여기서만 정확하다.
+/// 지난주 대비는 최근 7일과 직전 7일에 모두 기록이 있을 때만 보인다. 세부 평균이 없으면 '—'로 둔다(0으로 그리지 않음).
+class _AverageScoreCard extends StatelessWidget {
+  const _AverageScoreCard({required this.summary});
+
+  final PracticeSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final average = summary.averageScore;
+    final change = summary.weeklyChange;
+    final tries = summary.totalPractices;
+    return Semantics(
+      container: true,
+      label: _semanticsLabel(),
+      excludeSemantics: true,
+      child: AppCard(
+        key: const ValueKey('review-average-card'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            EyebrowLabel(
+              'Your average · $tries ${tries == 1 ? 'try' : 'tries'}',
+            ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  average == null ? '—' : '$average',
+                  style: TextStyle(
+                    color:
+                        average == null
+                            ? context.palette.textMuted
+                            : scoreColor(context, average),
+                    fontSize: 40,
+                    height: 1,
+                    fontWeight: FontWeight.w900,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (change != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      _changeText(change),
+                      key: const ValueKey('review-average-change'),
+                      style: TextStyle(
+                        color:
+                            change > 0
+                                ? context.palette.success
+                                : change < 0
+                                ? context.palette.error
+                                : context.palette.textSecondary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _AverageMetric(
+                  label: 'Accuracy',
+                  score: summary.averageAccuracy,
+                ),
+                _AverageMetric(label: 'Fluency', score: summary.averageFluency),
+                _AverageMetric(
+                  label: 'Full sentence',
+                  score: summary.averageCompleteness,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _changeText(int change) {
+    if (change == 0) {
+      return 'Same as last week';
+    }
+    return change > 0
+        ? '▲ +$change vs last week'
+        : '▼ ${change.abs()} vs last week';
+  }
+
+  // 화면의 숫자·화살표를 스크린리더가 한 문장으로 읽게 한다. 없는 값은 'unavailable'로 읽는다
+  String _semanticsLabel() {
+    String score(int? value) => value == null ? 'unavailable' : '$value';
+    final change = summary.weeklyChange;
+    final changeText =
+        change == null
+            ? ''
+            : change == 0
+            ? ' Same as last week.'
+            : change > 0
+            ? ' Up $change from last week.'
+            : ' Down ${change.abs()} from last week.';
+    final tries = summary.totalPractices;
+    return 'Average score ${score(summary.averageScore)} across $tries '
+        '${tries == 1 ? 'try' : 'tries'}.$changeText '
+        'Accuracy ${score(summary.averageAccuracy)}, '
+        'Fluency ${score(summary.averageFluency)}, '
+        'Full sentence ${score(summary.averageCompleteness)}.';
+  }
+}
+
+/// 평균 카드 아래 세부 평균 한 칸. 값이 없으면 '—'.
+class _AverageMetric extends StatelessWidget {
+  const _AverageMetric({required this.label, required this.score});
+
+  final String label;
+  final int? score;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = score;
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: context.palette.textSecondary,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value == null ? '—' : '$value',
+            style: TextStyle(
+              color:
+                  value == null
+                      ? context.palette.textMuted
+                      : scoreColor(context, value),
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
         ],
       ),
     );

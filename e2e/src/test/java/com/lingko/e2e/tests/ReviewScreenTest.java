@@ -219,4 +219,35 @@ class ReviewScreenTest extends BaseTest {
                             "그래프 접근성 label이 기록과 같아야 한다: " + summary));
         }
     }
+
+    @Nested
+    @DisplayName("TC-065 기록 탭 맨 위에 전체 연습 기록의 평균 점수가 표시된다")
+    class AverageScore {
+
+        @BeforeEach
+        void given() {
+            TestSupportApi.ensureE2eUser();
+            TestSupportApi.clearEvaluations();
+            // 방금 시드한 기록은 모두 최근 7일에 들어가 직전 7일 기록이 없으므로 지난주 대비는 보이지 않아야 한다
+            TestSupportApi.seedEvaluations(List.of(
+                    SeedEvaluation.custom("감사합니다", 60, 60),
+                    SeedEvaluation.custom("안녕하세요", 75, 75),
+                    SeedEvaluation.custom("천천히 말해요", 90, 90, 90)));
+        }
+
+        @Test
+        @DisplayName("기록 3건(60·75·90)이면 평균 75와 3회가 보이고, 지난주 기록이 없어 지난주 대비는 보이지 않는다")
+        void showsServerAverage() {
+            new HomePage(driver()).waitUntilLoaded();
+            String average = BottomTabs.openReview(driver()).waitUntilHistoryLoaded().averageSummary();
+
+            assertAll(
+                    () -> assertTrue(average.startsWith("Average score 75 across 3 tries."),
+                            "평균 카드가 서버 평균과 횟수를 보여야 한다: " + average),
+                    () -> assertTrue(!average.contains("last week"),
+                            "직전 7일 기록이 없으면 지난주 대비가 없어야 한다: " + average),
+                    () -> assertTrue(average.contains("Full sentence"),
+                            "세부 평균 라벨이 결과 화면과 같은 'Full sentence'여야 한다: " + average));
+        }
+    }
 }
