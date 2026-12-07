@@ -1,0 +1,217 @@
+name: Nightly regression
+
+# 매일 밤 develop 최신 커밋으로 전체 회귀(backend 단위·통합, Flutter, E2E 전체)를 돌린다.
+# PR마다 도는 필수 체크(E2E는 스모크 1건)로는 확인하지 못하는 E2E 전체를 매일 확인하는 것이 목적이다.
+# 운영 서버를 쓰지 않는다. E2E는 runner 안의 MySQL·Backend(e2e 프로필 가짜 외부 서비스)·시뮬레이터로 돈다.
+# externalIntegrationTest는 실제 Azure·S3 자격 증명이 필요해 넣지 않는다.
+on:
+  schedule:
+    # KST 03:17 (UTC 18:17). 정각은 GitHub 예약이 몰려 늦어지기 쉬워 피한다
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-regression
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    name: Nightly backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: 코드 내려받기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - name: Java 21 설치
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: backend/**/*.gradle*
+
+      - name: 단위·통합 테스트
+        run: |
+          chmod +x gradlew
+          ./gradlew test integrationTest
+
+  flutter:
+    name: Nightly Flutter
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: 코드 내려받기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - name: Flutter 3.29.1 설치
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.1'
+          channel: stable
+          cache: true
+
+      - name: 정적 분석과 테스트
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+
+  e2e:
+    name: Nightly E2E
+    runs-on: macos-15
+    timeout-minutes: 120
+
+    env:
+      # Backend(e2e 프로필). 비밀값이 아니라 CI에서만 쓰는 고정 값이고, 외부 서비스는 e2e 가짜 구현으로 바뀌어 호출되지 않는다
+      SPRING_PROFILES_ACTIVE: local,e2e
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: lingko
+      DB_USER: lingko
+      DB_PASSWORD: lingko-ci-only
+      JWT_SECRET_KEY: ci-e2e-only-jwt-secret-key-0123456789abcdef
+      AZURE_SECRET_KEY: ci-unused
+      AZURE_REGION: koreacentral
+      REPLICATE_API_KEY: ci-unused
+      REPLICATE_VERSION: ci-unused
+      AWS_S3_BUCKET: ci-unused
+      AWS_S3_REGION: ap-northeast-2
+      EVALUATION_WORKER_ENABLED: 'true'
+      API_BASE_URL: http://127.0.0.1:8080
+      SIMULATOR_NAME: LingKo CI
+      LOG_DIR: ${{ github.workspace }}/e2e-ci-logs
+      # E2E 공통 실행 옵션(-D). 첫 세션의 WebDriverAgent 빌드, 포화된 runner의 느린 홈 로딩을 감안한다
+      E2E_GRADLE_ARGS: >-
+        --no-daemon -Dappium.headless=true -De2e.homeLoadTimeoutSec=90 -Dappium.wdaLaunchTimeoutMs=600000
+
+    steps:
+      - name: 코드 내려받기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - name: 실행 정보
+        run: |
+          echo "RUN_ID=$(TZ=Asia/Seoul date +%Y-%m-%d-%H%M)-nightly" >> "$GITHUB_ENV"
+          echo "STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+          echo "COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: E2E 실행 환경 준비
+        uses: ./.github/actions/e2e-environment
+
+      # 첫 실행은 실패해도 다음 단계(재시도·기록)로 넘어간다. 최종 판정은 재시도 뒤 "판정" 단계가 한다
+      - name: E2E 전체 실행
+        id: first
+        working-directory: e2e
+        continue-on-error: true
+        run: |
+          ./gradlew test $E2E_GRADLE_ARGS -Dios.device="$SIMULATOR_NAME" -Dios.version="$IOS_VERSION"
+
+      # 첫 실행에서 실패한 TC(@Nested 클래스)만 한 번 다시 돈다. CI runner가 느려 생기는 일시 실패를 걸러 낸다
+      - name: 실패한 TC 1회 재시도
+        if: steps.first.outcome == 'failure'
+        working-directory: e2e
+        continue-on-error: true
+        run: |
+          cp build/tc-results.jsonl build/first-results.jsonl
+          cp -R build/test-results/test build/first-test-results
+          # macOS 기본 bash(3.2)에서도 돌도록 mapfile 대신 while read로 모은다
+          ARGS=()
+          while IFS= read -r name; do
+            [[ -n "$name" ]] && ARGS+=(--tests "$name") && echo "재시도: $name"
+          done < <(python3 ../scripts/e2e_retry.py failed-classes --results-dir build/test-results/test)
+          if [[ ${#ARGS[@]} -eq 0 ]]; then
+            echo "실패한 테스트 클래스가 없다(테스트 시작 전 실패). 재시도하지 않는다"
+            exit 1
+          fi
+          ./gradlew test $E2E_GRADLE_ARGS -Dios.device="$SIMULATOR_NAME" -Dios.version="$IOS_VERSION" "${ARGS[@]}"
+
+      - name: 최종 결과 정리
+        id: verdict
+        if: always()
+        working-directory: e2e
+        run: |
+          if [[ -f build/first-results.jsonl ]]; then
+            python3 ../scripts/e2e_retry.py merge \
+              --first build/first-results.jsonl --retry build/tc-results.jsonl --out build/final-results.jsonl
+          elif [[ -f build/tc-results.jsonl ]]; then
+            cp build/tc-results.jsonl build/final-results.jsonl
+          else
+            echo "결과 파일이 없다(환경 준비 또는 테스트 시작 실패)"
+            echo "status=no-results" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FAILED=$(python3 -c "import json;print(sum(1 for l in open('build/final-results.jsonl',encoding='utf-8') if l.strip() and json.loads(l)['status'] in ('FAILED','ABORTED')))")
+          echo "재시도 후에도 실패: $FAILED건"
+          echo "status=$([[ $FAILED -eq 0 ]] && echo pass || echo fail)" >> "$GITHUB_OUTPUT"
+
+      # 결과가 있으면 성공·실패와 관계없이 Notion QA에 회차(Test Cycle "전체 회귀")와 TC별 Test Run을 남긴다
+      - name: Notion 회차 기록
+        if: always() && steps.verdict.outputs.status != 'no-results' && steps.verdict.outcome == 'success'
+        continue-on-error: true
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+        run: |
+          python3 scripts/e2e_to_notion.py \
+            --results e2e/build/final-results.jsonl \
+            --run-id "$RUN_ID" \
+            --reason "전체 회귀" \
+            --commit "$COMMIT_SHA" \
+            --started-epoch "$STARTED_EPOCH" \
+            --duration "$(( $(date +%s) - STARTED_EPOCH ))" \
+            --environment "iOS,Backend"
+
+      # 재시도 후에도 실패한 테스트가 있으면 Notion Defect 1건을 올린다. 같은 커밋의 처리 중 Defect가 있으면 생략한다
+      - name: 실패 시 Notion 버그 리포트
+        if: always() && steps.verdict.outputs.status == 'fail'
+        continue-on-error: true
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 scripts/e2e_failure_to_notion.py \
+            --results e2e/build/final-results.jsonl \
+            --sha "$COMMIT_SHA" \
+            --context develop \
+            --label "E2E nightly" \
+            --steps "야간 회귀(E2E 전체)에서 실패하고 1회 재시도에서도 실패했다. 실패 TC는 실제 결과의 테스트 경로를 본다. 로컬 재현: cd e2e && ./gradlew test --tests '<실패 클래스>'" \
+            --run-url "$RUN_URL" \
+            --runner macos-15 \
+            --ios-version "$IOS_VERSION"
+
+      - name: 로그·결과 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-e2e-results
+          path: |
+            ${{ env.LOG_DIR }}
+            e2e/build/reports/tests/test
+            e2e/build/test-results/test
+            e2e/build/first-test-results
+            e2e/build/*.jsonl
+            e2e/build/failure-artifacts
+          retention-days: 14
+
+      - name: 판정
+        if: always()
+        run: |
+          case "${{ steps.verdict.outputs.status }}" in
+            pass) echo "E2E 전체 통과(재시도 포함)" ;;
+            fail) echo "재시도 후에도 실패한 테스트가 있다" >&2; exit 1 ;;
+            *) echo "E2E 결과가 없다(환경 준비 실패 등)" >&2; exit 1 ;;
+          esac
