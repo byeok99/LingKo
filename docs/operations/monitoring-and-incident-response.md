@@ -84,6 +84,23 @@ bash scripts/apply-cloudwatch-observability.sh
 
 SDK에는 `AWS_EC2_METADATA_V1_DISABLED=true`를 전달합니다. 따라서 Instance Profile 조회는 IMDSv2만 허용하고, 장기 credential이 SDK의 기본 provider chain에서 우선 선택되는 상황을 막습니다.
 
+## Nginx reverse proxy
+
+EC2의 Nginx가 `lingko-api.duckdns.org` HTTPS를 종료하고 `127.0.0.1:8080`으로 전달합니다. 설정 원본은 `backend/nginx/`에 있으며 배포 script는 Nginx를 바꾸지 않으므로 수정 후 EC2에서 직접 반영합니다.
+
+- `lingko-api.conf`: site 설정. `# managed by Certbot` 줄은 Certbot이 관리하므로 인증서 경로를 바꾸지 않습니다.
+- `snippets/lingko-block-scanners.conf`: dotfile(`/.well-known/` 제외), `.php`·`.env` 등 Backend에 없는 확장자, `/mcp`·`/sse` 같은 스캐너 경로를 `444`(응답 없이 연결 종료)로 끊습니다. `/api`, `/legal`, `/app-ads.txt`(AdMob), `/robots.txt`는 막지 않으며 `scripts/tests/nginx-config-test.sh`가 이를 CI에서 검증합니다. 확장자가 붙은 공개 경로를 새로 만들면 이 규칙과 test를 함께 확인합니다.
+
+```bash
+cd /home/ubuntu/LingKo
+sudo cp /etc/nginx/sites-available/lingko-api /etc/nginx/sites-available/lingko-api.bak-$(date +%Y%m%d%H%M%S)
+sudo cp backend/nginx/snippets/lingko-block-scanners.conf /etc/nginx/snippets/
+sudo cp backend/nginx/lingko-api.conf /etc/nginx/sites-available/lingko-api
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+`nginx -t`가 실패하면 백업을 복원합니다. 차단 효과는 access log의 `444` 건수로 확인합니다.
+
 ## Alarm 판단 기준
 
 | Alarm | 기준 | 의도 |

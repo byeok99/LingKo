@@ -41,6 +41,9 @@ jobs:
       - name: Required check 이름 회귀 테스트
         run: ./scripts/tests/ci-required-checks-test.sh
 
+      - name: Nginx 스캐너 차단 규칙 회귀 테스트
+        run: ./scripts/tests/nginx-config-test.sh
+
       - name: Docker Buildx 설정
         uses: docker/setup-buildx-action@v4
 
