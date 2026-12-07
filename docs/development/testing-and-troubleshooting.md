@@ -85,7 +85,7 @@ EC2 명령은 원격 `develop`이 workflow의 정확한 commit인지, 서버의 
 ./scripts/tests/deploy-backend-test.sh
 ```
 
-이 테스트는 AWS나 운영 Docker를 호출하지 않고 mock command로 잘못된 SHA·dirty checkout 차단, 정확한 image tag 배포, health check 실패와 container 재시작의 rollback, 안정화 전후 재확인을 검증합니다. 실제 OIDC·SSM·운영 네트워크는 production 실행에서 별도로 검증합니다.
+이 테스트는 AWS나 운영 Docker를 호출하지 않고 mock command로 잘못된 SHA·dirty checkout 차단, 정확한 image tag 배포, health check 실패와 container 재시작의 rollback, 안정화 전후 재확인, 배포 성공 후에만 하는 이전 image·build cache 정리(현재·rollback image 보존, 정리 실패 시에도 배포 성공 유지)를 검증합니다. 실제 OIDC·SSM·운영 네트워크는 production 실행에서 별도로 검증합니다.
 
 ## CloudWatch 애플리케이션 로그
 
