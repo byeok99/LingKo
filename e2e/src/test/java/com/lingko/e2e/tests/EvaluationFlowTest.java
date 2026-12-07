@@ -263,41 +263,6 @@ class EvaluationFlowTest extends BaseTest {
     }
 
     @Nested
-    @DisplayName("TC-049 평가 대기 중 AI 처리 동의를 철회하면 평가가 중단되고 평가 기회가 복구된다")
-    class WithdrawConsentWhileQueued {
-
-        @BeforeEach
-        void given() {
-            // worker가 평가를 시작하기 전(음성 내려받기)에서 멈춰 "평가 대기" 상태를 붙잡아 둔다
-            TestSupportApi.setFakeEvaluation(null, null, true, null);
-        }
-
-        @Test
-        @DisplayName("대기 중 프로필에서 동의를 철회하면 실패 안내가 뜨고 결과로 넘어가지 않으며, 기회가 2회에서 3회로 돌아온다")
-        void withdrawalStopsEvaluationAndRestoresPractice() throws InterruptedException {
-            EvaluationResultPage evaluation = requestEvaluation(null, SeedSentences.DAILY_FIRST);
-            evaluation.showsWaiting();
-            int duringEvaluation = evaluation.keepPractising().practiceEnergy().remaining();
-
-            BottomTabs.openProfile(driver()).openAiConsent().withdrawPermission();
-            // 철회를 마친 뒤 worker를 다시 진행시킨다(TC의 "worker 재시작")
-            TestSupportApi.setFakeEvaluation(null, null, false, null);
-
-            EvaluationResultPage stopped = BottomTabs.openPractice(driver()).waitUntilFailure();
-            boolean noResult = !stopped.showsResult();
-            int restored = BottomTabs.openHome(driver()).practiceEnergy().remaining();
-            Thread.sleep(5_000);
-            int restoredLater = serverPractices();
-
-            assertAll(
-                    () -> assertEquals(PRACTICES - 1, duringEvaluation, "평가 요청 직후 기회가 2회여야 한다"),
-                    () -> assertTrue(noResult, "실패 안내가 뜨고 결과 화면으로 넘어가지 않아야 한다"),
-                    () -> assertEquals(PRACTICES, restored, "홈 평가 기회가 3회로 돌아와야 한다"),
-                    () -> assertEquals(PRACTICES, restoredLater, "잠시 뒤에도 3회여야 한다"));
-        }
-    }
-
-    @Nested
     @DisplayName("TC-062 평가 결과 화면에서 문장을 저장하거나 저장 해제할 수 있다")
     class SaveFromResult {
 

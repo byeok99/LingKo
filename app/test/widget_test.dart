@@ -2976,7 +2976,7 @@ void main() {
     expect(find.text('Result'), findsNothing);
   });
 
-  // 회귀: 평가가 최종 실패해 서버가 예약한 기회를 복구해도 Home이 작업 생성 직후의 차감 값에 머물던 결함(TC-031, TC-049)
+  // 회귀: 평가가 최종 실패해 서버가 예약한 기회를 복구해도 Home이 작업 생성 직후의 차감 값에 머물던 결함(TC-031)
   testWidgets('evaluation failure reloads practice quota restored by server', (
     WidgetTester tester,
   ) async {

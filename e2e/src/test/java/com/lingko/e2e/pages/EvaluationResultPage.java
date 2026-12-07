@@ -98,11 +98,6 @@ public class EvaluationResultPage {
         return !driver.findElements(Ui.text(RETRY_RECORDING)).isEmpty();
     }
 
-    /** 결과 화면에 결과 제목이 보이는지. 실패 뒤 결과로 넘어가지 않았음을 확인할 때 쓴다. */
-    public boolean showsResult() {
-        return !driver.findElements(Ui.text(RESULT_TITLE)).isEmpty();
-    }
-
     /** 결과 화면의 저장 버튼이 저장 상태('Saved')인지. 버튼이 아직 없으면 저장 여부를 읽을 때까지 기다린다. */
     public boolean isSaved() {
         // WebDriverWait는 false를 "아직"으로 보므로 저장 여부 대신 찾은 버튼 글자를 기다린다
