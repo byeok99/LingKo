@@ -77,7 +77,14 @@ case "${1:-} ${2:-}" in
       echo "true"
     fi
     ;;
-  "image tag") exit 0 ;;
+  "image tag") printf '%s\n' "${@: -1}" >>"$TEST_TAGS"; exit 0 ;;
+  "images --format")
+    printf '%s\n' "lingko-backend:$TEST_SHA" "lingko-backend:old-commit" "lingko-backend:rollback-20000101000000"
+    cat "$TEST_TAGS" 2>/dev/null || true
+    ;;
+  "image rm") [[ -z ${TEST_PRUNE_FAIL:-} ]] || exit 1 ;;
+  "image prune") exit 0 ;;
+  "builder prune") exit 0 ;;
   "build --tag") exit 0 ;;
   "run --rm")
     if [[ -n ${TEST_AWSLOGS_FAIL_GROUP:-} && " $* " == *" awslogs-group=$TEST_AWSLOGS_FAIL_GROUP "* ]]; then
@@ -112,7 +119,8 @@ new_fixture() {
   printf 'APP_PORT=18080\n' >"$FIXTURE/repo/backend/.env"
   TEST_LOG="$FIXTURE/commands.log"
   TEST_STATE="$FIXTURE/deployed-tag"
-  export TEST_LOG TEST_STATE TEST_SHA="$TARGET_SHA" LINGKO_DEPLOY_STABILITY_SECONDS=0
+  TEST_TAGS="$FIXTURE/created-tags"
+  export TEST_LOG TEST_STATE TEST_TAGS TEST_SHA="$TARGET_SHA" LINGKO_DEPLOY_STABILITY_SECONDS=0
   write_fake_commands "$FIXTURE/bin"
 }
 
@@ -219,6 +227,46 @@ test_rolls_back_restarted_worker() {
   cleanup_fixture
 }
 
+test_prunes_old_images_after_success() {
+  new_fixture
+  PATH="$FIXTURE/bin:$PATH" \
+    LINGKO_DEPLOY_LOCK_DIR="$FIXTURE/lock" \
+    LINGKO_DEPLOY_HEALTH_ATTEMPTS=1 \
+    "$FIXTURE/repo/scripts/deploy-backend.sh" "$TARGET_SHA" >/dev/null
+  local rollback_tag
+  rollback_tag=$(cat "$TEST_TAGS")
+  assert_contains "$TEST_LOG" "docker image rm lingko-backend:old-commit"
+  assert_contains "$TEST_LOG" "docker image rm lingko-backend:rollback-20000101000000"
+  assert_contains "$TEST_LOG" "docker builder prune -f --filter until=168h"
+  ! grep -F "docker image rm lingko-backend:$TARGET_SHA " "$TEST_LOG" >/dev/null || fail "deployed image was removed"
+  ! grep -F "docker image rm $rollback_tag " "$TEST_LOG" >/dev/null || fail "current rollback image was removed"
+  cleanup_fixture
+}
+
+test_cleanup_failure_keeps_deploy_successful() {
+  new_fixture
+  export TEST_PRUNE_FAIL=true
+  PATH="$FIXTURE/bin:$PATH" \
+    LINGKO_DEPLOY_LOCK_DIR="$FIXTURE/lock" \
+    LINGKO_DEPLOY_HEALTH_ATTEMPTS=1 \
+    "$FIXTURE/repo/scripts/deploy-backend.sh" "$TARGET_SHA" >/dev/null 2>&1 \
+    || fail "image cleanup failure turned a healthy deployment into a failure"
+  unset TEST_PRUNE_FAIL
+  cleanup_fixture
+}
+
+test_does_not_prune_after_failed_deploy() {
+  new_fixture
+  export TEST_FAIL_TAG="$TARGET_SHA"
+  PATH="$FIXTURE/bin:$PATH" \
+    LINGKO_DEPLOY_LOCK_DIR="$FIXTURE/lock" \
+    LINGKO_DEPLOY_HEALTH_ATTEMPTS=1 \
+    "$FIXTURE/repo/scripts/deploy-backend.sh" "$TARGET_SHA" >/dev/null 2>&1 || true
+  ! grep -F "docker image rm" "$TEST_LOG" >/dev/null || fail "images were pruned after a failed deployment"
+  unset TEST_FAIL_TAG
+  cleanup_fixture
+}
+
 test_verifies_rollback_after_replacement_failure() {
   new_fixture
   export TEST_UP_FAIL_TAG="$TARGET_SHA"
@@ -244,5 +292,8 @@ test_rejects_long_lived_aws_credentials
 test_rolls_back_failed_health_check
 test_rolls_back_restarted_worker
 test_verifies_rollback_after_replacement_failure
+test_prunes_old_images_after_success
+test_cleanup_failure_keeps_deploy_successful
+test_does_not_prune_after_failed_deploy
 
 echo "PASS: deploy-backend"

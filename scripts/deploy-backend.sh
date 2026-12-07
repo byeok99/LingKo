@@ -99,6 +99,21 @@ restore_previous_image() {
   return 1
 }
 
+# 서버에서 직접 build하므로 배포마다 image(약 1GB)와 build cache가 쌓인다. 정리 단계가 없어
+# 2026-12-07 디스크가 81%(Docker 약 20GB)까지 찼다. 배포 성공 후 이번 image와 직전 rollback image만 남긴다.
+# 정리는 부가 작업이라 실패해도 배포 결과를 바꾸지 않고 경고만 남긴다.
+prune_old_images() {
+  local ref
+  docker images --format '{{.Repository}}:{{.Tag}}' "$IMAGE_REPOSITORY" | while read -r ref; do
+    [[ $ref == "$TARGET_IMAGE" || $ref == "$ROLLBACK_IMAGE" ]] && continue
+    # 실행 중 image의 유일한 tag면 Docker가 거부하므로 강제 삭제(-f)하지 않는다.
+    docker image rm "$ref" >/dev/null 2>&1 || echo "WARN: image $ref was not removed" >&2
+  done
+  docker image prune -f >/dev/null || echo "WARN: dangling image prune failed" >&2
+  # 7일 이내 cache는 남겨 연속 배포의 build 시간을 유지한다.
+  docker builder prune -f --filter until=168h >/dev/null || echo "WARN: build cache prune failed" >&2
+}
+
 verify_awslogs_group() {
   local log_group=$1
   local marker="LINGKO_AWSLOGS_PREFLIGHT commit=$TARGET_SHA"
@@ -214,6 +229,7 @@ fi
 
 echo "Deployment completed: $TARGET_SHA"
 echo "Rollback image retained: $ROLLBACK_IMAGE"
+prune_old_images || echo "WARN: image cleanup did not finish" >&2
 (
   BACKEND_IMAGE_REPOSITORY="$IMAGE_REPOSITORY" \
     BACKEND_IMAGE_TAG="$TARGET_SHA" \

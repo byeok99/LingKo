@@ -159,7 +159,7 @@ docker system df
 sudo du -xhd1 /var/lib/docker /var/log 2>/dev/null | sort -h
 ```
 
-안전한 순서로 다음만 정리합니다.
+`scripts/deploy-backend.sh`는 배포가 성공하면 이번 image와 직전 `rollback-*` image를 제외한 Backend image, dangling image, 7일 이상 된 build cache를 자동으로 정리합니다. 정리 실패는 배포를 실패로 만들지 않고 `WARN`만 남깁니다. 그래도 디스크 경고가 나면 안전한 순서로 다음만 정리합니다.
 
 1. 7일 이상 된 Docker build cache: `docker builder prune --filter until=168h`
 2. dangling image: `docker image prune`
