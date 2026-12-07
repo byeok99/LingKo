@@ -109,7 +109,9 @@ def merge_by_tc(tests):
             "result": result,
             "seconds": round(sum(item["durationMs"] for item in items) / 1000, 1),
             "paths": [item["path"] for item in items],
-            "messages": [f"{item['path']}\n{item['message']}" for item in items if item["message"] and item["status"] != "SUCCESSFUL"],
+            # 통과한 테스트는 보통 메시지가 없다. 야간 회귀가 재시도로 통과시킨 테스트는 "재시도 후 통과" 메시지를 남기므로
+            # 그 경우도 Actual Result에 실어 불안정한 TC를 Notion에서 찾을 수 있게 한다
+            "messages": [f"{item['path']}\n{item['message']}" for item in items if item["message"]],
         }
     return merged, no_tc
 
