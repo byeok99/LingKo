@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """E2E smoke 실패를 Notion QA의 Defect DB에 버그 리포트 1건으로 올린다.
 
-CI(.github/workflows/e2e-smoke.yml)가 develop 병합 뒤 스모크 테스트 단계가 실패했을 때만 부른다(PR 실패는 제외). 준비 단계(MySQL·빌드·Appium)
+CI가 develop 병합 뒤 스모크 테스트 단계가 실패했을 때(e2e-smoke.yml, PR 실패는 제외)와 야간 회귀에서
+재시도 후에도 실패한 테스트가 있을 때(nightly-regression.yml, --label "E2E nightly") 부른다. 준비 단계(MySQL·빌드·Appium)
 실패는 제품 결함이 아니므로 올리지 않는다. 결과 파일(smoke-results.jsonl)에서 FAILED 테스트를 읽어
 재현 단계·기대 결과·실제 결과·환경·증거(실행 링크)를 채우고 Status=Open, 발견 경로=자동화 실행으로 만든다.
 
@@ -40,7 +41,8 @@ PROP = {
 }
 # 이 상태의 Defect가 있으면 아직 처리 중인 같은 실패로 본다
 OPEN_STATUSES = ("Open", "In Progress", "Retest")
-STEPS = """1. Backend를 local,e2e 프로필로 실행한다(평가 worker 같은 프로세스).
+# 스모크(기본) 재현 절차. 야간 회귀처럼 다른 실행은 --steps로 바꾼다
+SMOKE_STEPS = """1. Backend를 local,e2e 프로필로 실행한다(평가 worker 같은 프로세스).
 2. E2E 앱(lib/main_e2e.dart, 가짜 녹음기)을 iOS 시뮬레이터에 설치한다.
 3. 평가 기회 5회, 평가 기록 0건으로 맞춘다.
 4. 홈 → 추천 문장 선택 → 녹음 → 제출 → 평가 대기 → 결과 점수 → 기회 1회 차감 → 기록 탭 새 기록 순서로 진행한다.
@@ -65,7 +67,7 @@ def build_properties(failures, args, now):
     # 경로는 "클래스 > 표시 이름"이다. 기대 결과는 표시 이름이 문장으로 설명한다
     expected = "\n".join(row["path"].split(" > ")[-1] for row in failures)
     actual = "\n\n".join(f"[{row['path']}]\n{row.get('message', '')}" for row in failures)
-    title = f"[E2E smoke] {first['path'].split(' > ')[0]} 실패 · {args.context} @{short_sha(args.sha)}"
+    title = f"[{args.label}] {first['path'].split(' > ')[0]} 실패 · {args.context} @{short_sha(args.sha)}"
     environment = (
         f"GitHub Actions {args.runner} · iOS {args.ios_version} 시뮬레이터 · Backend local,e2e"
         f" · {args.context} · commit {short_sha(args.sha)}"
@@ -78,7 +80,7 @@ def build_properties(failures, args, now):
         PROP["found_by"]: {"select": {"name": "자동화 실행"}},
         PROP["reported_at"]: {"date": {"start": now.isoformat(timespec="seconds")}},
         PROP["environment"]: {"rich_text": text(environment)},
-        PROP["steps"]: {"rich_text": text(STEPS)},
+        PROP["steps"]: {"rich_text": text(args.steps)},
         PROP["expected"]: {"rich_text": text(expected)},
         PROP["actual"]: {"rich_text": text(actual)},
         PROP["evidence"]: {"url": args.run_url or None},
@@ -91,13 +93,13 @@ def missing_properties(database):
     return sorted(name for name in PROP.values() if name not in actual)
 
 
-def existing_open_defect(sha):
-    """같은 커밋으로 이미 올린 처리 중 Defect의 URL. 없으면 None."""
+def existing_open_defect(sha, label):
+    """같은 실행 종류(label)·같은 커밋으로 이미 올린 처리 중 Defect의 URL. 없으면 None."""
     body = {
         "filter": {
             "and": [
                 {"property": PROP["title"], "title": {"contains": f"@{short_sha(sha)}"}},
-                {"property": PROP["title"], "title": {"starts_with": "[E2E smoke]"}},
+                {"property": PROP["title"], "title": {"starts_with": f"[{label}]"}},
                 {"or": [{"property": PROP["status"], "select": {"equals": s}} for s in OPEN_STATUSES]},
             ]
         },
@@ -115,6 +117,8 @@ def main():
     parser.add_argument("--run-url", default="")
     parser.add_argument("--runner", default="macos-15")
     parser.add_argument("--ios-version", default="")
+    parser.add_argument("--label", default="E2E smoke", help="제목 머리표와 중복 판단 범위. 예: E2E nightly")
+    parser.add_argument("--steps", default=SMOKE_STEPS, help="재현 절차. 기본은 스모크 흐름")
     parser.add_argument("--dry-run", action="store_true", help="Notion에 쓰지 않고 올릴 내용만 출력")
     args = parser.parse_args()
 
@@ -140,7 +144,7 @@ def main():
               "scripts/e2e_failure_to_notion.py의 PROP를 DB 이름에 맞추세요.")
         return 1
 
-    duplicate = existing_open_defect(args.sha)
+    duplicate = existing_open_defect(args.sha, args.label)
     if duplicate:
         print(f"같은 커밋의 처리 중 Defect가 이미 있어 새로 만들지 않습니다: {duplicate}")
         return 0
