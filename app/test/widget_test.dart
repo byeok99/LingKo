@@ -600,8 +600,15 @@ class FakeAudioRecorderService implements AudioRecorderService {
   final List<String> deletedPaths = [];
   int permissionChecks = 0;
 
+  /// 설정하면 권한 확인이 이 Completer가 끝날 때까지 멈춘다. 녹음 시작 대기 중 두 번째 탭을 재현한다.
+  Completer<void>? permissionGate;
+
   @override
   Future<bool> hasPermission() async {
+    final gate = permissionGate;
+    if (gate != null) {
+      await gate.future;
+    }
     final index =
         permissionChecks < _permissions.length
             ? permissionChecks
@@ -2899,6 +2906,45 @@ void main() {
 
     expect(find.text('Recommendations are unavailable'), findsOneWidget);
     expect(find.text('Practice by situation'), findsOneWidget);
+  });
+
+  // 권한 확인·녹음기 시작을 기다리는 동안은 아직 녹음 중이 아니라, 빠른 두 번째 탭이 녹음기를 두 번 시작했다.
+  testWidgets('quick double tap on Record starts the recorder once', (
+    WidgetTester tester,
+  ) async {
+    final gate = Completer<void>();
+    final recorder = FakeAudioRecorderService()..permissionGate = gate;
+    await tester.pumpWidget(
+      LingKoApp(
+        aiProcessingConsentApi: FakeAiProcessingConsentApi(),
+        pronunciationApi: FakePronunciationApi(),
+        sentenceApi: FakeSentenceApi(),
+        evaluationApi: FakeEvaluationApi(),
+        authService: FakeAppAuthService(restoreExistingSession: true),
+        audioRecorderService: recorder,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('맛있겠다.').first);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    final record = find.text('Record');
+    await tester.ensureVisible(record);
+    await tester.pumpAndSettle();
+
+    // 첫 탭은 권한 확인에서 멈춰 있고, 그사이 두 번째 탭이 들어온다
+    await tester.tap(record);
+    await tester.pump();
+    await tester.tap(record, warnIfMissed: false);
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(recorder.permissionChecks, 1);
+    expect(recorder.startCount, 1);
+    expect(find.bySemanticsLabel('Stop and analyze'), findsOneWidget);
   });
 
   testWidgets('Practice tab retries microphone permission after denial', (
