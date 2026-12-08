@@ -45,6 +45,9 @@ public class PracticePage {
     // 앱 준비 지연 0.7초에 요청·화면 갱신 여유를 더한 값
     private static final Duration PREPARATION_DELAY_MARGIN = Duration.ofMillis(2000);
 
+    // 녹음 버튼을 누른 뒤 녹음 화면이 뜨기를 처음 기다리는 시간. 이 안에 안 뜨면 탭이 먹히지 않았는지 보고 한 번 더 누른다
+    private static final Duration FIRST_RECORD_TAP_WAIT = Duration.ofSeconds(15);
+
     private final AppiumDriver driver;
     private final WebDriverWait wait;
 
@@ -72,6 +75,11 @@ public class PracticePage {
      */
     public PracticePage typeSentence(String sentence) {
         String typed = typeRaw(sentence).inputText();
+        if (!sentence.equals(typed)) {
+            // 키보드가 막 올라오는 중이면 입력이 통째로 사라질 때가 있다(CI 야간 회귀 TC-029: 키보드는 떴는데 입력칸이 빔).
+            // 앱이 지우지 않는 문장만 넣으므로 다르면 입력 경합으로 보고 한 번 다시 넣는다
+            typed = typeRaw(sentence).inputText();
+        }
         if (!sentence.equals(typed)) {
             throw new IllegalStateException("입력칸에 문장이 그대로 들어가지 않았다. 기대 " + sentence.length()
                     + "자, 실제 " + typed.length() + "자: " + typed);
@@ -212,7 +220,7 @@ public class PracticePage {
      * 마이크 권한은 호출 전에 {@code Simulator.setMicrophoneAllowed(true)}로 허용해 둔다(권한 팝업은 다루지 않는다).
      */
     public PracticePage recordAndRequestEvaluation(Duration recordFor) {
-        WebElement stop = tapRecord().waitUntilRecording();
+        WebElement stop = tapRecordUntilRecording();
         try {
             // 녹음 길이가 0에 가까우면 평가 전에 녹음 오류로 끝날 수 있어 잠시 녹음한다
             Thread.sleep(recordFor.toMillis());
@@ -233,6 +241,30 @@ public class PracticePage {
         waitUntilPrepared();
         driver.findElement(Ui.text(RECORD_BUTTON)).click();
         return this;
+    }
+
+    /**
+     * 녹음 버튼을 누르고 녹음이 시작될 때까지 기다려 멈춤 버튼을 돌려준다. 녹음이 시작되지 않았는데 녹음 버튼이 그대로 있으면
+     * 탭이 먹히지 않은 것으로 보고 한 번 더 누른다(CI 야간 회귀 TC-033: 포화된 runner에서 탭 뒤에도 'Record'가 그대로 남음).
+     * 녹음 화면으로 바뀐 뒤에는 녹음 버튼이 없으므로 두 번 눌러 녹음이 다시 시작되지는 않는다.
+     */
+    public PracticePage tapRecordAndWaitUntilRecording() {
+        tapRecordUntilRecording();
+        return this;
+    }
+
+    private WebElement tapRecordUntilRecording() {
+        tapRecord();
+        try {
+            return new WebDriverWait(driver, FIRST_RECORD_TAP_WAIT)
+                    .until(ExpectedConditions.elementToBeClickable(Ui.text(STOP_AND_ANALYZE)));
+        } catch (TimeoutException notStarted) {
+            List<WebElement> record = driver.findElements(Ui.text(RECORD_BUTTON));
+            if (!record.isEmpty() && record.get(0).isDisplayed()) {
+                record.get(0).click();
+            }
+            return waitUntilRecording();
+        }
     }
 
     /** 녹음 화면의 멈춤 버튼이 누를 수 있게 될 때까지 기다려 돌려준다. 시간 안에 녹음이 시작되지 않으면 실패한다. */

@@ -77,6 +77,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
   String? customSentenceError;
   String? recordedAudioPath;
   bool isRecording = false;
+
+  /// 녹음 시작 요청을 처리하는 중인지. 권한 확인·녹음기 시작을 기다리는 동안은 [isRecording]이 아직 false라,
+  /// 이 값이 없으면 빠른 두 번째 탭이 가드를 통과해 녹음기를 두 번 시작했다. 화면 표시에는 쓰지 않는다.
+  bool _isStartingRecording = false;
   bool isSubmittingRecording = false;
   String? recordingError;
   String? speechError;
@@ -228,76 +232,82 @@ class _PracticeScreenState extends State<PracticeScreen> {
     if (widget.sentence == null ||
         !isPreparedSentenceCurrent ||
         isRecording ||
+        _isStartingRecording ||
         isSubmittingRecording ||
         widget.evaluationProgress.isActive ||
         widget.remainingPractices == 0) {
       return;
     }
-    customSentenceFocusNode.unfocus();
-    await _stopSpeechBestEffort();
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      recordingError = null;
-      recordedAudioPath = null;
-      recordingDuration = Duration.zero;
-    });
+    _isStartingRecording = true;
     try {
-      final hasPermission = await widget.audioRecorderService.hasPermission();
-      if (!hasPermission) {
-        if (mounted) {
-          setState(() {
-            wasPermissionDenied = true;
-            recordingError =
-                'Microphone access is required. Allow access in device settings, then retry.';
-          });
-        }
-        return;
-      }
-      await widget.audioRecorderService.start();
+      customSentenceFocusNode.unfocus();
+      await _stopSpeechBestEffort();
       if (!mounted) {
         return;
       }
-      // 녹음은 화면을 보지 않고 수행하는 동작이라 시작·종료를 촉각으로 알린다.
-      unawaited(HapticFeedback.mediumImpact());
       setState(() {
-        wasPermissionDenied = false;
-        isRecording = true;
+        recordingError = null;
+        recordedAudioPath = null;
+        recordingDuration = Duration.zero;
       });
-      widget.onImmersiveModeChanged(true);
-      // 링과 숫자가 같은 값을 쓰도록 경과 시간을 한 곳에서만 센다.
-      // 100ms 간격이면 진행 링이 끊겨 보이지 않으면서 갱신 비용도 크지 않다.
-      recordingTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      try {
+        final hasPermission = await widget.audioRecorderService.hasPermission();
+        if (!hasPermission) {
+          if (mounted) {
+            setState(() {
+              wasPermissionDenied = true;
+              recordingError =
+                  'Microphone access is required. Allow access in device settings, then retry.';
+            });
+          }
+          return;
+        }
+        await widget.audioRecorderService.start();
         if (!mounted) {
           return;
         }
-        final next = recordingDuration + const Duration(milliseconds: 100);
-        setState(() => recordingDuration = next);
-        // 상한을 넘기면 안내만 하지 않고 실제로 멈춰야 표시와 동작이 일치한다.
-        if (next >= maximumRecordingDuration) {
-          unawaited(_stopRecording());
-        }
-      });
-      amplitudeSubscription = widget.audioRecorderService
-          .amplitudeStream()
-          .listen(
-            (level) {
-              if (mounted) {
-                setState(() => currentAmplitude = level);
-              }
-            },
-            onError: (_) {
-              // 레벨 표시는 보조 정보이므로 실패해도 녹음 자체는 계속 진행한다.
-            },
-          );
-    } catch (_) {
-      if (mounted) {
+        // 녹음은 화면을 보지 않고 수행하는 동작이라 시작·종료를 촉각으로 알린다.
+        unawaited(HapticFeedback.mediumImpact());
         setState(() {
-          recordingError =
-              'Recording could not start. Check microphone access and available storage.';
+          wasPermissionDenied = false;
+          isRecording = true;
         });
+        widget.onImmersiveModeChanged(true);
+        // 링과 숫자가 같은 값을 쓰도록 경과 시간을 한 곳에서만 센다.
+        // 100ms 간격이면 진행 링이 끊겨 보이지 않으면서 갱신 비용도 크지 않다.
+        recordingTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+          if (!mounted) {
+            return;
+          }
+          final next = recordingDuration + const Duration(milliseconds: 100);
+          setState(() => recordingDuration = next);
+          // 상한을 넘기면 안내만 하지 않고 실제로 멈춰야 표시와 동작이 일치한다.
+          if (next >= maximumRecordingDuration) {
+            unawaited(_stopRecording());
+          }
+        });
+        amplitudeSubscription = widget.audioRecorderService
+            .amplitudeStream()
+            .listen(
+              (level) {
+                if (mounted) {
+                  setState(() => currentAmplitude = level);
+                }
+              },
+              onError: (_) {
+                // 레벨 표시는 보조 정보이므로 실패해도 녹음 자체는 계속 진행한다.
+              },
+            );
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            recordingError =
+                'Recording could not start. Check microphone access and available storage.';
+          });
+        }
       }
+    } finally {
+      _isStartingRecording = false;
     }
   }
 
