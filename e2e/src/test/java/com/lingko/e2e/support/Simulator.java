@@ -26,12 +26,37 @@ public final class Simulator {
         run("xcrun", "simctl", "privacy", DEVICE, allowed ? "grant" : "revoke", "microphone", BaseTest.BUNDLE_ID);
     }
 
+    // CI macOS runner는 시뮬레이터·앱·WebDriverAgent로 포화돼 simctl이 30초를 넘긴 적이 있다(야간 회귀 TC-028).
+    // 정상이면 1초 안에 끝나는 명령이라 넉넉히 기다리고, 시간 초과면 한 번 더 시도한다
+    private static final long COMMAND_TIMEOUT_SECONDS = 90;
+    private static final int ATTEMPTS = 2;
+
     private static void run(String... command) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                runOnce(command);
+                return;
+            } catch (CommandTimeoutException timeout) {
+                if (attempt >= ATTEMPTS) {
+                    throw timeout;
+                }
+            }
+        }
+    }
+
+    /** simctl 명령이 시간 안에 끝나지 않았다. 재시도 대상이며, 종료 코드 오류(권한·기기 문제)는 재시도하지 않는다. */
+    private static final class CommandTimeoutException extends IllegalStateException {
+        CommandTimeoutException(String message) {
+            super(message);
+        }
+    }
+
+    private static void runOnce(String... command) {
         try {
             Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
-                throw new IllegalStateException("시간 안에 끝나지 않았다: " + String.join(" ", command));
+                throw new CommandTimeoutException("시간 안에 끝나지 않았다: " + String.join(" ", command));
             }
             if (process.exitValue() != 0) {
                 String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

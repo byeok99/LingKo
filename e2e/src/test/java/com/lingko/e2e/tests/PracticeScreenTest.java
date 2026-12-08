@@ -251,8 +251,7 @@ class PracticeScreenTest extends BaseTest {
             new HomePage(driver()).waitUntilLoaded()
                     .openCustomPractice()
                     .typeSentence(SENTENCE)
-                    .tapRecord()
-                    .waitUntilRecording();
+                    .tapRecordAndWaitUntilRecording();
 
             // 녹음 시작은 바로 위 waitUntilRecording이 시간 안에 확인하지 못하면 실패로 처리한다(기대결과 2)
             assertAll(
@@ -289,8 +288,7 @@ class PracticeScreenTest extends BaseTest {
             PracticePage practice = new HomePage(driver()).waitUntilLoaded()
                     .openCustomPractice()
                     .typeSentence(SENTENCE)
-                    .tapRecord();
-            practice.waitUntilRecording();
+                    .tapRecordAndWaitUntilRecording();
             Thread.sleep(RECORD_FOR.toMillis());
             boolean backBeforeRecording = practice.cancelRecording().isBackBeforeRecording();
 
@@ -329,8 +327,7 @@ class PracticeScreenTest extends BaseTest {
             PracticePage practice = new HomePage(driver()).waitUntilLoaded()
                     .openCustomPractice()
                     .typeSentence(SENTENCE)
-                    .tapRecord();
-            practice.waitUntilRecording();
+                    .tapRecordAndWaitUntilRecording();
             int beforeRestart = practice.waitUntilRecordingSeconds(SECONDS_BEFORE_RESTART);
             int afterRestart = practice.restartRecording().recordingSeconds();
             // 0으로 돌아간 것만 보면 멈춘 타이머와 구분되지 않으므로 다시 올라가는 것까지 본다
@@ -376,8 +373,7 @@ class PracticeScreenTest extends BaseTest {
             HomePage home = new HomePage(driver()).waitUntilLoaded();
             // E2E 앱이 시작할 때 AI 동의를 다시 기록하므로 앱을 띄운 뒤 철회한다(TC-024 참고)
             TestSupportApi.withdrawAiConsent(accessToken);
-            PracticePage practice = home.openCustomPractice().typeSentence(SENTENCE).tapRecord();
-            practice.waitUntilRecording();
+            PracticePage practice = home.openCustomPractice().typeSentence(SENTENCE).tapRecordAndWaitUntilRecording();
             int nineSeconds = practice.waitUntilRecordingSeconds(MAXIMUM_SECONDS - 1);
             boolean recordingAtNine = practice.isRecording();
 
