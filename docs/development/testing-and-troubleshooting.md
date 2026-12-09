@@ -39,14 +39,14 @@ CI 성공은 운영 배포를 의미하지 않습니다. 현재 workflow는 검�
 
 ## E2E smoke CI
 
-`.github/workflows/e2e-smoke.yml`(job 이름 `E2E smoke`)은 `develop`으로 가는 모든 PR과 `develop` push에서 핵심 흐름 스모크(`EvaluationSmokeTest`, `@Tag("smoke")`)를 돌립니다. 흐름은 홈 → 추천 문장 선택 → 녹음 → 제출 → 평가 대기(`Scoring`) → 결과 점수 → 평가 기회 1회 차감(화면·서버) → 기록 탭 새 기록입니다.
+`.github/workflows/e2e-smoke.yml`(job 이름 `E2E smoke`)은 `develop`으로 가는 모든 PR(과 수동 실행)에서 핵심 흐름 스모크(`EvaluationSmokeTest`, `@Tag("smoke")`)를 돌립니다. 흐름은 홈 → 추천 문장 선택 → 녹음 → 제출 → 평가 대기(`Scoring`) → 결과 점수 → 평가 기회 1회 차감(화면·서버) → 기록 탭 새 기록입니다.
 
 - GitHub 호스팅 macOS runner(`macos-15`)에서 MySQL 8.0(Homebrew), Backend(`local,e2e`, `bootJar`), iOS 시뮬레이터, E2E 앱 빌드, Appium을 차례로 띄우고 `cd e2e && ./gradlew smokeTest`를 실행합니다. 첫 세션에서 WebDriverAgent를 빌드하므로 `-Dappium.wdaLaunchTimeoutMs=600000`을 줍니다. 이 준비 단계는 공용 composite action `.github/actions/e2e-environment`에 있고 야간 회귀와 함께 씁니다.
 - 외부 서비스 없이 돌도록 Backend는 e2e 프로필 가짜 구현(로컬 음성 저장소·고정 점수 평가기·영상 없음, 「E2E 테스트 세션」 절)을, 앱은 E2E 빌드의 가짜 녹음기(`lib/e2e/fake_audio_recorder_service.dart`, 코드로 만든 16kHz mono WAV)를 씁니다. 그래서 화면·API·서버 상태 전이는 운영 코드 그대로 검증하고, 마이크·Azure·S3·Replicate 연동 자체는 검증하지 않습니다.
 - 필수 체크이므로 경로 필터를 두지 않습니다. 실패하면 Backend·Appium 로그와 테스트 리포트가 `e2e-smoke-logs` artifact로 7일간 남습니다.
 - 느린 runner 대응: 3코어 macOS runner에서 시뮬레이터·debug 앱·WebDriverAgent가 CPU를 나눠 쓰면, 평소 0.1초 안팎인 API가 앱 시작 직후 서버 안에서만 12초까지 걸립니다. 앱 기본 API timeout(8초)을 넘기면 동의 확인 실패로 fail-closed 동의 화면에 머물거나 홈 추천 문장 실패 카드가 떠 스모크가 실패했습니다. 그래서 CI의 E2E 앱 빌드만 `--dart-define=LINGKO_API_TIMEOUT_SECONDS=30`으로 timeout을 늘립니다(운영·일반 빌드는 8초 그대로, `defaultApiTimeout`). 그래도 홈 추천 문장 실패 카드가 뜨면 `HomePage.waitUntilLoaded()`가 사용자처럼 `Retry`를 최대 2번 누르고 그 사실을 테스트 출력에 남깁니다. 서버가 실제로 실패하면 다시 눌러도 실패하므로 회귀는 드러나지만, "응답이 8초를 넘는" 성능 회귀는 스모크로 잡지 않습니다. 앱 실행 직후 홈이 처음 그려질 때까지는 CI에서 `-De2e.homeLoadTimeoutSec=90`으로 90초까지 기다립니다(로컬 기본 30초). 동의 상태 조회가 서버 안에서만 22초 걸린 실행이 있었기 때문입니다.
 - 실패 증거: 테스트가 실패하면 그 순간의 스크린샷과 화면 구조(page source)를 `e2e/build/failure-artifacts/`에 남기고 artifact에 포함합니다(`BaseTest`).
-- 실패 시 Notion 버그 리포트: `develop`에 병합된 뒤(push·수동 실행) 스모크 테스트 단계가 실패하면 `scripts/e2e_failure_to_notion.py`가 Notion QA `Defect` DB에 1건을 올립니다(상태 `Open`, 발견 경로 `자동화 실행`, 재현 절차·기대/실제 결과·환경, 증거 자료는 실행 링크). PR 실패는 작성자가 병합 전에 고치는 작업 중 상태라 올리지 않고(PR 화면의 체크 결과로 충분), 준비 단계 실패도 올리지 않습니다. 같은 커밋의 재실행은 처리 중 Defect가 있으면 새로 만들지 않습니다. 원인은 비워 두므로 분석 결과 CI 환경 문제·flaky면 상태를 `Rejected`로 바꿉니다. 스크립트는 DB 속성 이름(`PROP`)으로 값을 넣으므로, Notion에서 속성 이름을 바꾸면 스크립트도 같이 바꿉니다. 이름이 어긋나면 등록하지 않고 빠진 이름을 실행 요약에 오류(`::error::`)로 남깁니다. 저장소 secret `NOTION_TOKEN`이 필요하며, 없으면 경고만 남기고 건너뜁니다. 리포트 단계 실패는 CI 결과를 바꾸지 않습니다. 회귀 확인: `./scripts/tests/e2e-failure-to-notion-test.sh`
+- 병합 뒤(`develop` push)에는 돌리지 않고 Notion Defect도 올리지 않습니다. 필수 체크가 최신 `develop` 반영을 요구하므로 PR에서 검증한 코드와 병합 결과가 같고, 실제로 병합 뒤 실패는 모두 불안정한 테스트·runner 환경이었습니다(자동 등록 Defect는 `Rejected`). PR 실패는 작성자가 병합 전에 고치므로 PR 화면의 체크 결과로 충분합니다. `develop` 확인과 Defect 등록은 「야간 회귀」가 맡습니다.
 - 로컬에서 같은 검사: `cd e2e && ./gradlew smokeTest`(Backend는 API 프로세스에 worker를 켠 `local,e2e`, 앱은 E2E 빌드).
 
 ## 야간 회귀
@@ -63,7 +63,7 @@ CI 성공은 운영 배포를 의미하지 않습니다. 현재 workflow는 검�
 - `externalIntegrationTest`는 실제 Azure·S3 자격 증명이 필요해 넣지 않습니다.
 - **실패 TC 1회 재시도:** CI runner가 느려 일시적으로 실패하는 테스트가 섞이므로, 첫 실행에서 실패한 TC(@Nested 클래스)만 한 번 다시 돌립니다(`scripts/e2e_retry.py`). 재시도로 통과한 테스트는 통과로 보되 결과 메시지에 "재시도 후 통과 (첫 실패: …)"를 남깁니다.
 - **Notion 기록:** 결과가 있으면 성공·실패와 관계없이 Test Cycle 1행(실행 이유 `전체 회귀`, Run ID `YYYY-MM-DD-HHMM-nightly`)과 TC별 Test Run을 남깁니다. 재시도 후 통과한 TC는 Test Run의 Actual Result에 그 메시지가 남아 불안정한 TC를 찾을 수 있습니다.
-- **Defect:** 재시도 후에도 실패한 테스트가 있으면 Defect 1건(제목 머리표 `[E2E nightly]`)을 올립니다. 같은 커밋의 처리 중 Defect가 있으면 새로 만들지 않습니다. 준비 단계 실패(결과 파일 없음)는 Defect를 만들지 않고 job 실패로만 드러납니다.
+- **Defect:** 재시도 후에도 실패한 테스트가 있으면 `scripts/e2e_failure_to_notion.py`가 Notion QA `Defect` DB에 1건(제목 머리표 `[E2E nightly]`, 상태 `Open`, 발견 경로 `자동화 실행`, 재현 절차·기대/실제 결과·환경, 증거 자료는 실행 링크)을 올립니다. Defect 자동 등록은 이 경로 하나뿐입니다. 같은 커밋의 처리 중 Defect가 있으면 새로 만들지 않습니다. 준비 단계 실패(결과 파일 없음)는 Defect를 만들지 않고 job 실패로만 드러납니다. 원인은 비워 두므로 분석 결과 CI 환경 문제·flaky면 상태를 `Rejected`로 바꿉니다. 스크립트는 DB 속성 이름(`PROP`)으로 값을 넣으므로, Notion에서 속성 이름을 바꾸면 스크립트도 같이 바꿉니다. 이름이 어긋나면 등록하지 않고 빠진 이름을 실행 요약에 오류(`::error::`)로 남깁니다. 저장소 secret `NOTION_TOKEN`이 필요하며, 없으면 경고만 남기고 건너뜁니다. 리포트 단계 실패는 CI 결과를 바꾸지 않습니다. 회귀 확인: `./scripts/tests/e2e-failure-to-notion-test.sh`
 - 로그·결과(jsonl, JUnit XML, 실패 스크린샷)는 `nightly-e2e-results` artifact로 14일 보관합니다.
 - 회귀 확인: `./scripts/tests/e2e-retry-test.sh`
 
