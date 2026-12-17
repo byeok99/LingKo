@@ -10,6 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.openqa.selenium.NoSuchElementException;
 import org.openqa.selenium.Rectangle;
+import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
@@ -53,6 +54,10 @@ public class HomePage {
     public HomePage(AppiumDriver driver) {
         this.driver = driver;
         this.wait = new WebDriverWait(driver, Duration.ofSeconds(30));
+        // 홈은 평가가 끝나거나 quota를 다시 불러올 때 캡슐·목록을 새로 그린다. 찾은 요소의 label을 읽는 사이 다시 그려지면
+        // stale 예외가 나는데, WebDriverWait는 기본으로 NotFound만 무시해 테스트가 바로 실패했다(LKBUG-8, TC-032).
+        // 이 대기들은 모두 화면을 다시 읽는 조건이라 stale이면 다음 polling에서 새 요소로 다시 읽는다
+        this.wait.ignoring(StaleElementReferenceException.class);
     }
 
     /**

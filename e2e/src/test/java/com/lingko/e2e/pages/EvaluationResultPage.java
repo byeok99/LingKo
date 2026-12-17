@@ -26,6 +26,8 @@ public class EvaluationResultPage {
 
     // 평가 진행 중 화면 제목(evaluation_progress_panel.dart)
     private static final String WAITING_TITLE = "Scoring";
+    // 제출 뒤 대기 화면이 뜨기까지 기다리는 최대 시간. CI 앱 API timeout(30초) + 여유
+    private static final Duration WAITING_APPEAR_TIMEOUT = Duration.ofSeconds(40);
     // 결과 화면 제목(result_screen.dart)
     private static final String RESULT_TITLE = "Result";
     // 점수 카드 label: "85\nGood\nAccuracy 84\nFluency 80\nFull sentence 90\n요약". 화면 글자가 한 label로 합쳐져 보인다.
@@ -57,10 +59,15 @@ public class EvaluationResultPage {
         this.driver = driver;
     }
 
-    /** 평가 대기 화면('Scoring')이 나타나는지. 평가가 아주 빨리 끝나면 지나갈 수 있어 짧게만 기다린다. */
+    /**
+     * 평가 대기 화면('Scoring')이 나타나는지. 나타나는 즉시 true를 돌려주므로 긴 대기는 실패할 때만 시간이 든다.
+     *
+     * <p>앱은 제출 뒤 AI 처리 동의를 서버에서 확인한 다음에야 'Scoring'으로 바뀐다. 포화된 CI runner에서는 이 조회가
+     * 18초까지 걸려 10초 대기로는 대기 화면을 놓쳤다(LKBUG-7). CI 앱의 API timeout(30초)보다 길게 기다린다.</p>
+     */
     public boolean showsWaiting() {
         try {
-            new WebDriverWait(driver, Duration.ofSeconds(10))
+            new WebDriverWait(driver, WAITING_APPEAR_TIMEOUT)
                     .until(ExpectedConditions.presenceOfElementLocated(Ui.text(WAITING_TITLE)));
             return true;
         } catch (TimeoutException notShown) {
